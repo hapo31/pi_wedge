@@ -7,6 +7,14 @@ OrcaSlicer v2.4.2の[公式リリース](https://github.com/OrcaSlicer/OrcaSlice
 
 `Slicer.slice(ModelFile, SliceOptions):Promise<SliceResult>` は入力ローカルパス、出力パス/形式/統計を返す。OrcaAdapterの内側でプロフィール、spawn、ログ、出力検証を実行。1ジョブ1一時ディレクトリ、上限付きstdout/stderr、プロセスグループkillのタイムアウト、finally清掃。APIは任意CLI引数を渡さない。
 
+## Bambu Studio向けの設定表記
+
+スライス後（追加プレートは結合後）、保存前に固定の`scripts/append-plate.py --bambu-settings`で`Metadata/project_settings.config`の既知の3値だけを変換する。`ensure_vertical_shell_thickness`の`ensure_all`は`enabled`へ、`ironing_pattern`と`support_ironing_pattern`の`rectilinear`は`zig-zag`へ変換する。[Orca v2.4.2](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.4.2/src/libslic3r/PrintConfig.cpp)と[Bambu Studioの設定定義](https://github.com/bambulab/BambuStudio/blob/56a57d00a591360cf41bf21383915ee5bf357be5/src/libslic3r/PrintConfig.cpp)の表記差による置換警告に対応する。その他の値や未知の値は保持する。
+
+Orcaへ渡すプロファイルとスライス処理は変更しない。3MF内のG-code（設定コメントを含む）、md5、モデル、プレート情報もバイト列を保持する。変換は既存CommandRunnerの制限内で行い、ZIPをファイルシステムへ展開せず、大きいエントリーはストリームでコピーする。再読込後の再スライスはBambu Studioの処理となるため、Orcaと同一の経路を保証しない。
+
+既に保存したUUIDの成果物は変更しない。新しい成果物は再スライスして取得する。既存のダウンロードを変換する場合は、別ファイルを出力先にして`python3 scripts/append-plate.py --bambu-settings INPUT.gcode.3mf OUTPUT.gcode.3mf 209715200`を実行する（上限200MiB）。Bambu Studioで開き、上記3項目の警告が出ず、機種・プレート数・推定時間が保たれることを確認する。実GUIでの結果と自動試験の結果は区別してIssueに記録する。
+
 ## デフォルトプロファイル
 
 a1-mini-0.4 + generic-pla、0.20mm/15%/support=false、Textured PEI。`npm run profiles:prepare` は固定v2.4.2のBBL公式JSONから継承を再帰解決して管理者ローカルprofiles/generatedに保存。生成物はGit外、出所とhashをmanifest保存。完全な継承解決が必要で、子JSONだけを--load-settingsへ渡さない。導入時のみネット接続、運用中はローカル。未準備ならジョブは明確にfailed（偽のスライスで成功させない）。PLA/ノズル/プレートは実機と一致させる。代替はOrca GUIから完全なpresetを書き出して配置する。

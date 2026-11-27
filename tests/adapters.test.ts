@@ -13,7 +13,7 @@ import { PrintOptionsSchema } from '../src/domain/schemas.js';
 import { openGcode, inspectGcode } from '../src/adapters/gcode.js';
 import { OrcaSlicerAdapter } from '../src/adapters/orca.js';
 import { FreeCadConverter } from '../src/adapters/converter.js';
-import { GCODE, storedZip, TOKEN } from './helpers.js';
+import { GCODE, storedZip, storedEntries, TOKEN } from './helpers.js';
 const dirs: string[] = [];
 afterEach(async () => {
   for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
@@ -73,9 +73,16 @@ describe('Orca and FreeCAD boundaries (fake runner, no hardware claim)', () => {
     await writeFile(join(dir, 'process.json'), '{}');
     await writeFile(join(dir, 'filament.json'), '{}');
     const runner = {
-      run: vi.fn(async (_cmd: string, args: string[], cwd: string) => {
+      run: vi.fn(async (command: string, args: string[], cwd: string) => {
+        if (command !== '/trusted/orca') return new ProcessRunner(10000).run(command, args, cwd);
         const path = join(cwd, args[args.indexOf('--export-3mf') + 1]!);
-        await writeFile(path, storedZip('Metadata/plate_1.gcode', Buffer.from(GCODE)));
+        await writeFile(
+          path,
+          storedEntries([
+            ['Metadata/plate_1.gcode', Buffer.from(GCODE)],
+            ['Metadata/project_settings.config', Buffer.from('{}')],
+          ]),
+        );
         return { stdout: '', stderr: '' };
       }),
     };

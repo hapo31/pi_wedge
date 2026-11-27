@@ -141,8 +141,45 @@ export class OrcaSlicerAdapter implements Slicer {
       await writeFile(join(input.workDir, 'append.log'), log.stdout + '\n' + log.stderr, {
         mode: 0o600,
       });
-      return { path: combined, format: 'gcode.3mf', plate: parent.plate, ...stats };
+      return {
+        path: await this.prepareBambuContainer(combined, input.workDir),
+        format: 'gcode.3mf',
+        plate: parent.plate,
+        ...stats,
+      };
     }
-    return { path, format: 'gcode.3mf', ...stats };
+    return {
+      path: await this.prepareBambuContainer(path, input.workDir),
+      format: 'gcode.3mf',
+      ...stats,
+    };
+  }
+  private async prepareBambuContainer(path: string, workDir: string) {
+    const output = join(workDir, 'bambu.gcode.3mf');
+    try {
+      await this.runner.run(
+        this.config.FREECAD_PYTHON,
+        [
+          resolve('scripts/append-plate.py'),
+          '--bambu-settings',
+          path,
+          output,
+          String(this.config.MAX_ARTIFACT_MB * 1048576),
+        ],
+        workDir,
+      );
+    } catch (error) {
+      if (error instanceof CommandError && error.code === 'command_failed')
+        throw new AppError(
+          'slicer_output_invalid',
+          'Could not prepare Bambu Studio print container',
+          422,
+        );
+      throw error;
+    }
+    const size = (await stat(output)).size;
+    if (!size || size > this.config.MAX_ARTIFACT_MB * 1048576)
+      throw new AppError('slicer_output_invalid', 'Invalid Bambu Studio print container size', 422);
+    return output;
   }
 }

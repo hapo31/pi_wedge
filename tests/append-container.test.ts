@@ -41,6 +41,9 @@ function containerEntries(gcode = GCODE, size = 20): Record<string, string> {
     'Metadata/project_settings.config': JSON.stringify({
       printer_model: 'Bambu Lab A1 mini',
       nozzle_diameter: ['0.4'],
+      ensure_vertical_shell_thickness: 'ensure_all',
+      ironing_pattern: 'rectilinear',
+      support_ironing_pattern: 'rectilinear',
     }),
     'Metadata/model_settings.config':
       '<config><object id="2"><part id="1"/></object><plate><metadata key="plater_id" value="1"/><metadata key="gcode_file" value="Metadata/plate_1.gcode"/><model_instance><metadata key="object_id" value="2"/><metadata key="instance_id" value="0"/></model_instance></plate></config>',
@@ -61,6 +64,91 @@ function pack(entries: Record<string, string>) {
 function container(gcode = GCODE, size = 20) {
   return pack(containerEntries(gcode, size));
 }
+it('changes only known Bambu enum spellings and preserves every other ZIP entry', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pi-wedge-bambu-settings-'));
+  dirs.push(dir);
+  const input = join(dir, 'original.3mf');
+  const output = join(dir, 'bambu.3mf');
+  const repeated = join(dir, 'again.3mf');
+  const entries = containerEntries();
+  const project = JSON.parse(entries['Metadata/project_settings.config']!);
+  project.notes = 'ensure_all / rectilinear / 日本語';
+  project.sparse_infill_pattern = 'rectilinear';
+  entries['Metadata/project_settings.config'] = JSON.stringify(project);
+  entries['Metadata/plate_2.gcode'] = GCODE.replace('1m 2s', '3m');
+  entries['Metadata/plate_2.gcode.md5'] = createHash('md5')
+    .update(entries['Metadata/plate_2.gcode'])
+    .digest('hex');
+  await writeFile(input, pack(entries));
+  const runner = new ProcessRunner(10000);
+  for (const [source, target] of [
+    [input, output],
+    [output, repeated],
+  ]) {
+    await runner.run(
+      '/usr/bin/python3',
+      [resolve('scripts/append-plate.py'), '--bambu-settings', source!, target!, '1048576'],
+      dir,
+    );
+    expect(JSON.parse(await content(target!, 'Metadata/project_settings.config'))).toEqual({
+      ...project,
+      ensure_vertical_shell_thickness: 'enabled',
+      ironing_pattern: 'zig-zag',
+      support_ironing_pattern: 'zig-zag',
+    });
+    const archive = await openArchive(target!);
+    expect(archive.entries.map((entry) => entry.fileName).sort()).toEqual(
+      Object.keys(entries).sort(),
+    );
+    archive.zip.close();
+    for (const [name, value] of Object.entries(entries))
+      if (name !== 'Metadata/project_settings.config')
+        expect(await content(target!, name)).toBe(value);
+  }
+});
+
+it.each([
+  {},
+  { ensure_vertical_shell_thickness: 'ensure_moderate', ironing_pattern: 'concentric' },
+  { ensure_vertical_shell_thickness: 'future_value', support_ironing_pattern: 'future_pattern' },
+])('preserves absent and unrecognized settings: %j', async (project) => {
+  const dir = await mkdtemp(join(tmpdir(), 'pi-wedge-bambu-preserve-'));
+  dirs.push(dir);
+  const input = join(dir, 'original.3mf');
+  const output = join(dir, 'bambu.3mf');
+  await writeFile(input, pack({ 'Metadata/project_settings.config': JSON.stringify(project) }));
+  await new ProcessRunner(10000).run(
+    '/usr/bin/python3',
+    [resolve('scripts/append-plate.py'), '--bambu-settings', input, output, '1048576'],
+    dir,
+  );
+  expect(JSON.parse(await content(output, 'Metadata/project_settings.config'))).toEqual(project);
+});
+
+it.each(['missing', 'invalid', 'oversized'])('rejects %s Bambu metadata', async (kind) => {
+  const dir = await mkdtemp(join(tmpdir(), 'pi-wedge-bambu-invalid-'));
+  dirs.push(dir);
+  const input = join(dir, 'invalid.3mf');
+  const project = kind === 'invalid' ? '[]' : JSON.stringify({ notes: 'x'.repeat(8 * 1048576) });
+  await writeFile(
+    input,
+    pack(kind === 'missing' ? {} : { 'Metadata/project_settings.config': project }),
+  );
+  await expect(
+    new ProcessRunner(10000).run(
+      '/usr/bin/python3',
+      [
+        resolve('scripts/append-plate.py'),
+        '--bambu-settings',
+        input,
+        join(dir, 'out.3mf'),
+        '16777216',
+      ],
+      dir,
+    ),
+  ).rejects.toMatchObject({ code: 'command_failed' });
+});
+
 function legacyContainer() {
   const entries = containerEntries();
   const second = containerEntries(GCODE.replace('1m 2s', '3m'), 30);
@@ -315,7 +403,7 @@ it('runs the bounded Python merger, retains G-code/md5/meshes and moves the mode
     ),
   ).rejects.toMatchObject({ code: 'command_failed' });
 });
-it('uses the Slicer boundary for append and returns only the new plate statistics', async () => {
+it.each([false, true])('prepares Bambu settings after slicing (append=%s)', async (append) => {
   const dir = await mkdtemp(join(tmpdir(), 'pi-wedge-orca-append-'));
   dirs.push(dir);
   await writeFile(
@@ -348,15 +436,22 @@ it('uses the Slicer boundary for append and returns only the new plate statistic
   const result = await adapter.slice(
     { id: randomUUID(), format: 'stl', path: join(dir, 'model.stl'), workDir: dir },
     SliceOptionsSchema.parse({}),
-    { path: parent, plate: 2 },
+    append ? { path: parent, plate: 2 } : undefined,
   );
-  expect(result).toMatchObject({ format: 'gcode.3mf', plate: 2, estimatedSeconds: 180 });
-  expect(await listPlates(result.path)).toEqual([1, 2]);
-  const stream = await openGcode(result.path, 'gcode.3mf', 1048576, 2);
+  expect(result).toMatchObject({ format: 'gcode.3mf', estimatedSeconds: 180 });
+  expect(result.plate).toBe(append ? 2 : undefined);
+  expect(await listPlates(result.path)).toEqual(append ? [1, 2] : [1]);
+  expect(JSON.parse(await content(result.path, 'Metadata/project_settings.config'))).toMatchObject({
+    printer_model: 'Bambu Lab A1 mini',
+    ensure_vertical_shell_thickness: 'enabled',
+    ironing_pattern: 'zig-zag',
+    support_ironing_pattern: 'zig-zag',
+  });
+  const stream = await openGcode(result.path, 'gcode.3mf', 1048576, append ? 2 : 1);
   stream.destroy();
   expect(runner.run).toHaveBeenCalledWith(
     '/usr/bin/python3',
-    expect.arrayContaining([resolve('scripts/append-plate.py'), parent]),
+    expect.arrayContaining([resolve('scripts/append-plate.py'), '--bambu-settings']),
     dir,
   );
 });

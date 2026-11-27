@@ -20,6 +20,7 @@ RELS = 'http://schemas.openxmlformats.org/package/2006/relationships'
 MODEL = '3D/3dmodel.model'
 SETTINGS = 'Metadata/model_settings.config'
 INFO = 'Metadata/slice_info.config'
+PROJECT = 'Metadata/project_settings.config'
 SEQUENCE = 'Metadata/filament_sequence.json'
 XML_LIMIT = 8 * 1048576
 
@@ -214,6 +215,25 @@ def repair(input_path, output_path, limit):
         print(json.dumps({'repaired': True}))
 
 
+def bambu_settings(input_path, output_path, limit):
+    # Convert only the three known Orca 2.4.2 enum spellings after slicing.
+    # G-code (including its config comments), checksums and models stay intact.
+    with archive(input_path, limit) as source:
+        project = json.loads(read(source, PROJECT))
+        require(isinstance(project, dict))
+        for key, old, new in (
+            ('ensure_vertical_shell_thickness', 'ensure_all', 'enabled'),
+            ('ironing_pattern', 'rectilinear', 'zig-zag'),
+            ('support_ironing_pattern', 'rectilinear', 'zig-zag'),
+        ):
+            if project.get(key) == old:
+                project[key] = new
+        sources = {name: (source, name) for name in source.namelist()}
+        replacements = {PROJECT: json.dumps(project, ensure_ascii=False, indent=2).encode('utf-8')}
+        write_archive(output_path, sources, replacements, {}, {}, limit)
+        print(json.dumps({'bambu_settings': True}))
+
+
 def append(parent_path, new_path, output_path, limit):
     with archive(parent_path, limit) as parent, archive(new_path, limit) as new:
         numbers = sorted(int(m[1]) for n in parent.namelist() if (m := re.fullmatch(r'Metadata/plate_([1-9]\d*)\.gcode', n)))
@@ -324,7 +344,9 @@ def append(parent_path, new_path, output_path, limit):
 
 if __name__ == '__main__':
     try:
-        if sys.argv[1] == '--repair':
+        if sys.argv[1] == '--bambu-settings':
+            bambu_settings(sys.argv[2], sys.argv[3], int(sys.argv[4]))
+        elif sys.argv[1] == '--repair':
             repair(sys.argv[2], sys.argv[3], int(sys.argv[4]))
         else:
             append(sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]))
