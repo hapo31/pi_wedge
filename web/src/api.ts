@@ -78,6 +78,24 @@ function retryDelay(milliseconds: number, signal?: AbortSignal | null) {
 export function errorMessage(error: unknown) {
   if (error instanceof ApiError) {
     switch (error.code) {
+      case 'external_storage_missing':
+        return '外部ストレージが取り外されました。接続を確認して更新してください。';
+      case 'external_storage_readonly':
+        return '外部ストレージに書き込めません。書き込み保護とアクセス権限を確認してください。';
+      case 'external_storage_full':
+        return '外部ストレージの空き容量が足りません。';
+      case 'external_file_exists':
+        return '同じファイルが保存済みです。保存先のファイルを確認してください。';
+      case 'external_storage_mount_failed':
+        return 'USBをマウントできません。サーバーのマウント権限を確認してください。';
+      case 'external_storage_unavailable':
+        return '外部ストレージを取得できません。サーバーのUSB設定を確認してください。';
+      case 'external_storage_write_failed':
+        return '書き込みに失敗しました。USBの接続と空き容量を確認してください。';
+      case 'external_storage_busy':
+        return '別の書き込みが実行中です。完了後に再試行してください。';
+      case 'external_format_unsupported':
+        return '書き込みには .gcode.3mf が必要です。';
       case 'plate_not_found':
         return 'プレートが見つかりません。URLを確認してください。';
       case 'printer_status_unavailable':

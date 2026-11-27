@@ -14,7 +14,7 @@
 
 1. Windows/Macへ公式Connectを導入し、Handyと同じアカウントへログインする。LAN OnlyをOFFにしたA1 miniが双方に表示されることを確認する。
 2. 同じPCのブラウザでプレビューを開き、「ダウンロード」で `.gcode.3mf` を保存する。複数プレートでは集合全体がダウンロードされる。
-3. Connectへファイルを読み込み、プレビューで確認したプレート、A1 mini、プレート種類、フィラメントと供給元を選び直す。プレビューのAMS選択はConnectへ引き継がれない。読み込み互換性は未検証のため、形状・枚数・設定が一致するまで送信しない。
+3. Connectへファイルを読み込み、プレビューで確認したプレート、A1 mini、プレート種類、フィラメントと供給元を選び直す。pi_wedgeからConnectへAMS設定は引き継がれない。読み込み互換性は未検証のため、形状・枚数・設定が一致するまで送信しない。
 4. ベッドと材料を確認した本人がConnectのSendで印刷を開始する。Connectの受付、実機開始、Handyでの状態表示を別々に確認する。
 
 スマホのブラウザからPCのConnectを直接起動することはできない。PC中継を追加する場合は受け渡し用の永続状態と重複防止が必要で、印刷受付とは分離する。PiとスマホのみでHandyを維持して開始する公式の公開経路は確認できていない。Local ServerのHTTP API / SDKはConnectとは別製品で、Handy併用・A1 mini対応・利用条件・ARM64対応の確認が必要。検証対象と残項目は[Issue #1](https://github.com/hapo31/pi_wedge/issues/1)を参照。
@@ -29,7 +29,7 @@ Printer.uploadとPrinter.startPrintは独立、PrinterServiceはUUIDのready成�
 
 PRINTER_ENABLED=falseが既定。enabled時host/serial/access codeが必須。`PRINTER_CA_FILE`にはBambu Studio公式の`resources/cert/printer.cer`など、BBL CAバンドルを指定する。プリンター証明書のCNが設定したserialと一致することも検証する。隔離LANで検証する場合のみPRINTER_INSECURE_TLS=trueを明示。タイムアウトと接続エラーは秘密を含まないエラーコードに変換。
 
-AI/管理用の印刷APIはBearer + Idempotency-Key必須。LANのブラウザ印刷はトークン入力不要で、同一Origin・確認ダイアログ・Idempotency-Key必須。どちらも同じPrinterServiceを使用する。pendingをDBへ保存してから転送/送信、sequence_id対応のACKでaccepted。publish後のタイムアウト/切断はunknownにし自動再送しない。acceptedは造形完了ではない。同じキーの再呼出しは保存した結果、内容変更は409。1台の制御は直列/同時操作拒否。plate/bed leveling/AMS mappingをPrintOptionsに用意、未対応の多色スライスは保証しない。
+現在のプレビュー画面はUSB書き込みを提供する。以下のブラウザ印刷REST APIは互換性のため維持するが、画面のボタンからは呼ばない。AI/管理用の印刷APIはBearer + Idempotency-Key必須。LANのブラウザ印刷はトークン入力不要で、同一Origin・確認ダイアログ・Idempotency-Key必須。どちらも同じPrinterServiceを使用する。pendingをDBへ保存してから転送/送信、sequence_id対応のACKでaccepted。publish後のタイムアウト/切断はunknownにし自動再送しない。acceptedは造形完了ではない。同じキーの再呼出しは保存した結果、内容変更は409。1台の制御は直列/同時操作拒否。plate/bed leveling/AMS mappingをPrintOptionsに用意、未対応の多色スライスは保証しない。
 
 ## 実機検証（未実施なら未検証と表示）
 
@@ -68,3 +68,5 @@ LANアクセスコードによる接続認証とコマンドの署名認証は�
 Printer.readStatusはMQTT pushallのみを送信し、AMS Lite 0番ユニットのスロット0〜3を正規化する。tray_exist_bitsから装填、tray_typeから材料、tray_colorからRGB色、tray_nowから使用中スロット/外部スプールを取得する。不明値はnull。readStatusの共有・5秒キャッシュはPrinterServiceに置き、印刷のAMS確認は新しい状態を要求する。公開APIは機器識別子・RFID・生テレメトリを返さない。
 
 プレビューはスロット1〜4表記、API amsMappingは0〜3。同一の単色スライスに使う供給元だけを選び、スライス済み材料/温度・AMS登録情報は変更しない。空/不明スロット・既知のPLA以外の材料は開始前に拒否する。供給設定と操作キーはブラウザにも送信前から保存し、結果不明時に変更して新しい要求を作らない。AMS供給UIからの実印刷・品質・供給切替は未検証。実機読取と残る受入れ確認は[検証記録 #10](https://github.com/hapo31/pi_wedge/issues/10)へ記録する。
+
+USBへの書き込み手順と実USBの確認は[USB外部ストレージ](usb-storage.md)を参照。USBへの保存成功と、プリンターによる読み込み・実印刷の結果は別に確認する。

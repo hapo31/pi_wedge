@@ -346,17 +346,17 @@ input[type='range'] {
   color: #7c91a6;
   margin-top: 9px;
 }
-.print-panel {
+.export-panel {
   margin-top: auto;
   border-top: 1px solid #26313e;
   padding-top: 18px;
 }
-.print-panel > p {
+.export-panel > p {
   font-size: 11px;
   color: #8ea2b6;
   line-height: 1.8;
 }
-.print-button {
+.export-button {
   background: #4bd5bc;
   color: #0b2926;
   padding: 14px 16px;
@@ -365,13 +365,13 @@ input[type='range'] {
   width: 100%;
   font-size: 13px;
 }
-.print-button:hover:enabled {
+.export-button:hover:enabled {
   background: #6ee4cf;
 }
-.print-panel .print-message {
+.export-panel .export-message {
   color: #ffc27a;
 }
-.print-panel .success {
+.export-panel .success {
   color: #4bd5bc;
 }
 .secondary {
@@ -471,7 +471,7 @@ input[type='range'] {
   .sidebar .stats {
     grid-template-columns: 1fr 1fr;
   }
-  .print-panel {
+  .export-panel {
     margin-top: 0;
   }
   .layer-options {
@@ -645,7 +645,8 @@ input[type='range'] {
   color: inherit;
 }
 
-.machine-card select {
+.machine-card select,
+.export-panel select {
   width: 100%;
   border: 1px solid #3a4d60;
   border-radius: 5px;
@@ -655,9 +656,32 @@ input[type='range'] {
   font: inherit;
   font-size: 14px;
 }
-.machine-card select:disabled {
+.machine-card select:disabled,
+.export-panel select:disabled {
   opacity: 0.6;
 }
 .machine-card p {
   font-size: 12px;
+}
+
+.export-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.export-heading label {
+  font-size: 13px;
+}
+.export-heading .secondary {
+  width: auto;
+  padding: 6px 12px;
+}
+.export-panel select {
+  width: 100%;
+  margin-bottom: 14px;
+}
+.export-message {
+  overflow-wrap: anywhere;
 }

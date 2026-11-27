@@ -1,6 +1,6 @@
 # pi_wedge
 
-Raspberry Pi 5 8GBでSTL/STEPを非同期スライスし、SeaweedFSへ保存した成果物をUUIDで取得、ブラウザで3Dプレビューし、Bambu Lab A1 miniへLAN送信・印刷するTypeScriptサーバー。AIエージェント向けOpenAPI 3.1付き。運用はLAN内で完結。
+Raspberry Pi 5 8GBでSTL/STEPを非同期スライスし、SeaweedFSへ保存した成果物をUUIDで取得、ブラウザで3Dプレビューし、USBストレージへ書き込むTypeScriptサーバー。AIエージェント向けOpenAPI 3.1付き。運用はLAN内で完結。
 
 必要: Raspberry Pi OS 64bit、Node.js 24.x、npm、Docker/Compose。実スライスはOrcaSlicer ARM64、STEPはFreeCAD Python、必要時Xvfb。スライス対象はA1 mini（180mm）/ P2S（256mm、255mmモデル対応）、0.4mmノズル/PLA。LAN印刷はA1 mini向け。
 
@@ -35,26 +35,26 @@ Orca2.4.2の公式ARM64版はglibc条件によりDebian12へ直接導入でき�
 
 ## 利用の流れ
 
-AIにモデル作成を依頼→AIが認証済みAPIでSTL/STEPをスライス→完了したファイルのプレビューURLを受け取る→スマホでURLを開く→3D表示を確認して「印刷」。スマホではログインやAPIトークン入力は不要。印刷開始前に確認ダイアログを表示する。
+AIにモデル作成を依頼→AIが認証済みAPIでSTL/STEPをスライス→完了したファイルのプレビューURLを受け取る→スマホでURLを開く→3D表示を確認し、サーバーに接続したUSBを選んで「書き込む」。スマホではログインやAPIトークン入力は不要。
 
-`/api/*` はAI/管理用のBearer認証を維持。`/history` はreadyスライスの限定した一覧、`/preview/{uuid}` とその配下は指定UUIDのスライス結果を信頼するLANへ公開する。ブラウザ印刷は同一OriginのPOSTと永続的なIdempotency-Keyが必要。
+`/api/*` はAI/管理用のBearer認証を維持。`/history` はreadyスライスの限定した一覧、`/preview/{uuid}` とその配下は指定UUIDのスライス結果を信頼するLANへ公開する。USB書き込みは同一Originの明示的POSTで行う。
 結果不明の印刷を自動再送しない。同じIdempotency-Keyで結果を参照し、実機確認後にresolve APIを使う。[API使用例](docs/api-design.md)を参照。
 
 MCPクライアントには `http://サーバーのLAN-IP:3000/mcp` をStreamable HTTPとして登録し、`Authorization: Bearer <API_TOKEN>` を設定する。MCPは用途とAPI/プレビューの使い方をモデルに伝える案内専用で、実際のアップロード・スライスはAPI、確認はブラウザのプレビューで行う。[MCP接続手順](docs/mcp.md)を参照。
 
-開発用UIは `npm run dev:web`。実ブラウザ検証はAPIサーバー起動後 `npx playwright install --with-deps chromium` と `npm run test:e2e`。ブラウザ試験は印刷APIをモックする。実スライス検証は `npm run test:slice -- model.stl model.step`（モデルと成果物を保存する）。同じDATA_DIRのサーバーを停止するか、検証専用DATA_DIRを指定して実行する。
+開発用UIは `npm run dev:web`。実ブラウザ検証はAPIサーバー起動後 `npx playwright install --with-deps chromium` と `npm run test:e2e`。ブラウザ試験はUSB・プリンターのAPIをモックする。実スライス検証は `npm run test:slice -- model.stl model.step`（モデルと成果物を保存する）。同じDATA_DIRのサーバーを停止するか、検証専用DATA_DIRを指定して実行する。
 
-プレビューのプリンタードロップダウンでA1 mini / P2Sを選ぶと、その機種向けに再スライスする。元の結果は保持する。APIでは`options.printerProfile`に`a1-mini-0.4`（既定）または`p2s-0.4`を指定する。P2S用の印刷は未対応で、成果物をダウンロードして扱う。
+プレビューのプリンタードロップダウンでA1 mini / P2Sを選ぶと、その機種向けに再スライスする。元の結果は保持する。APIでは`options.printerProfile`に`a1-mini-0.4`（既定）または`p2s-0.4`を指定する。P2S成果物もUSBへの書き込み・ダウンロードに対応する。LAN印刷APIはA1 mini向け。
 
-## プレートとAMS Lite
+## プレートとUSB書き込み
 
 複数プレートは `/preview/{plateUUID}/{previewUUID}` で選択し、下部サムネイル・統計・レイヤーを切り替える。プレートUUIDのみのURLは1枚目へリダイレクトする。履歴には先頭プレートの1件だけを表示し、集合全体の枚数を添える。プレビューのID欄で両UUIDを確認できる。従来の結果UUIDのURLも利用可能。
 
 `POST /api/slices`のJSON・multipartに`parentId`として親プレビューの結果UUIDを渡すと、同じプレートUUIDの3MFへ別の枚を追加する。子を親として指定すると400となり、`error.parentId`にルートのUUIDを返す。親3MFのダウンロードは最新版、個別のAPIダウンロードと印刷は保存時点の成果物を使用する。[API仕様](docs/api-design.md#親プレビューへの追加スライス)を参照。
 
-プレビューでAMS Liteの接続状態・4スロットの装填/材料/色・使用中の供給元を確認し、外部スプールまたはAMSスロットを選択できる。固定のGeneric PLAスライスに対応した単色設定で、温度やAMS側のフィラメント登録は変更しない。AI用の取得はBearer付き`GET /api/printer/status`。
+プレビューの「外部ストレージ」でサーバーに接続したUSBを選び、「書き込む」で `.gcode.3mf` を保存する。未マウントのUSBも一覧に表示し、書き込み時にマウントする。「更新」で接続し直したUSBを取得できる。保存対象はダウンロードと同じ最新のプレート集合全体で、既存ファイルは上書きしない。プリンター設定は不要。[OSの準備・権限・確認手順](docs/usb-storage.md)を参照。
 
-プレート一覧は切替中もDOM・画像・スクロール位置を保持する。メタデータ・G-code・AMS・履歴・サムネイルの取得はTanStack Query、ルーティングはTanStack Routerを使用する。[プレビュー設計](docs/preview.md)を参照。
+画面の印刷・AMS操作はUSB書き込みに置き換えている。管理用LAN印刷APIとAMS状態取得APIは引き続き利用できる。プレート一覧は切替中もDOM・画像・スクロール位置を保持し、TanStack QueryとTanStack Routerで取得・遷移を管理する。[プレビュー設計](docs/preview.md)を参照。
 
 ## 印刷の制約
 
@@ -68,7 +68,7 @@ MCPクライアントには `http://サーバーのLAN-IP:3000/mcp` をStreamabl
 
 ## ドキュメント
 
-[コンセプト](docs/concept.md)、[アーキテクチャ](docs/architecture.md)、[API](docs/api-design.md)、[ストレージ](docs/storage.md)、[スライサー](docs/slicer.md)、[プリンター](docs/printer.md)、[プレビュー](docs/preview.md)、[MCP](docs/mcp.md)。開発規約は[AGENTS.md](AGENTS.md)。
+[コンセプト](docs/concept.md)、[アーキテクチャ](docs/architecture.md)、[API](docs/api-design.md)、[ストレージ](docs/storage.md)、[スライサー](docs/slicer.md)、[プリンター](docs/printer.md)、[プレビュー](docs/preview.md)、[USB書き込み](docs/usb-storage.md)、[MCP](docs/mcp.md)。開発規約は[AGENTS.md](AGENTS.md)。
 
 調査・計画・検証・反映の経過は[GitHub Issues](https://github.com/hapo31/pi_wedge/issues)で管理する。過去の[フェーズ・実装履歴 #11](https://github.com/hapo31/pi_wedge/issues/11)と[README・運用文書の記録 #12](https://github.com/hapo31/pi_wedge/issues/12)も参照できる。
 

@@ -34,9 +34,15 @@ export function PreviewPlaceholder({ error }: { error?: unknown }) {
           <span>プリンター</span>
           <strong>—</strong>
         </div>
-        <div className="print-panel">
-          <button className="print-button" disabled>
-            印刷
+        <div className="export-panel">
+          <div className="export-heading">
+            <label htmlFor="external-storage">外部ストレージ</label>
+          </div>
+          <select id="external-storage" disabled>
+            <option>—</option>
+          </select>
+          <button className="export-button" disabled>
+            書き込む
           </button>
         </div>
       </aside>

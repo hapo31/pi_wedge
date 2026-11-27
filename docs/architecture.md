@@ -9,6 +9,10 @@ flowchart LR
   H --> F[File service]
   H --> Q[Persisted slice queue]
   H --> P[Printer service]
+  H --> E[ExternalStorage service]
+  E --> F
+  E --> L[ExternalStorage interface / Linux adapter]
+  L --> USB[USB filesystem]
   F --> D[(SQLite metadata)]
   F --> S[ObjectStorage interface]
   S --> W[SeaweedFS mini / S3]
@@ -32,3 +36,5 @@ HTTPサーバーは既定で `0.0.0.0:3000` に待ち受け、React/Swagger/API�
 起動時にSQLiteのserver_ownerをBEGIN IMMEDIATEで取得し、同じDATA_DIRを別サーバーが使用中なら拒否する。死んだPIDの所有権のみ再取得して復旧し、実行中の一時領域を別プロセスが削除する事故を防ぐ。複数ホストでDBを共有する運用は対象外。
 
 外部CLI実行はnative/DockerのCommandRunnerを選択できる。SlicerとConverterの契約は共通。隔離ツールはネットワーク無効、入力/出力/管理者プロフィールのみを共有し、APIサーバーの資格情報を保持しない。
+
+ブラウザの主操作はUSB書き込み。ExternalStorageServiceがready成果物を既存ObjectStorageからストリーム取得し、LinuxアダプターがUSB検出・必要時のマウント・排他作成・fsyncを担当する。プリンターAPIの通信とは独立し、USB書き込みから印刷開始は呼ばない。[USB仕様](usb-storage.md)を参照。

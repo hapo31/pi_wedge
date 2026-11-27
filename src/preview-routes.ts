@@ -1,3 +1,8 @@
+import {
+  ExternalStoragesSchema,
+  ExternalWriteSchema,
+  ExternalWriteResultSchema,
+} from './domain/external-storage.js';
 import { createRoute, z } from '@hono/zod-openapi';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import { bodyLimit } from 'hono/body-limit';
@@ -133,6 +138,98 @@ export function registerPreviewRoutes(
           printerEnabled:
             services.config.PRINTER_ENABLED && details.printerProfile === 'a1-mini-0.4',
         },
+        200,
+      );
+    },
+  );
+  const externalStorage = () => {
+    if (!services.externalStorage)
+      throw new AppError('external_storage_unavailable', 'USB storage is not configured', 503);
+    return services.externalStorage;
+  };
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/preview/{uuid}/external-storage',
+      operationId: 'listBrowserExternalStorage',
+      security: [],
+      summary: 'List connected USB storage for a ready slice',
+      description:
+        'Trusted LAN, ready slice UUID required. Lists USB filesystem IDs, labels, capacity, mounted and writable flags only. No device paths, mountpoints, credentials or file listing. Includes unmounted devices. Read-only; does not mount, write or print.',
+      request: { params, query: z.object({}).strict() },
+      responses: {
+        200: {
+          description: 'Connected USB filesystems',
+          content: { 'application/json': { schema: ExternalStoragesSchema } },
+        },
+        ...errors,
+      },
+    }),
+    async (c) => {
+      await preview.selection(c.req.valid('param').uuid);
+      return c.json({ devices: await externalStorage().list() }, 200);
+    },
+  );
+  app.use('/preview/:uuid/external-storage', async (c, next) => {
+    if (c.req.method === 'POST' && c.req.header('Origin') !== new URL(c.req.url).origin)
+      throw new AppError('forbidden_origin', 'USB write requires the same preview origin', 403);
+    await next();
+  });
+  app.use(
+    '/preview/:uuid/external-storage',
+    bodyLimit({
+      maxSize: 1024,
+      onError: (c) =>
+        c.json({ error: { code: 'too_large', message: 'Request size limit exceeded' } }, 413),
+    }),
+  );
+  app.use('/preview/:uuid/external-storage', async (c, next) => {
+    if (
+      c.req.method === 'POST' &&
+      c.req.header('Content-Type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json'
+    )
+      throw new AppError('unsupported_media_type', 'USB write requires application/json', 415);
+    await next();
+  });
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/preview/{uuid}/external-storage',
+      operationId: 'writeBrowserExternalStorage',
+      security: [],
+      summary: 'Write the complete plate-set gcode.3mf to a selected USB filesystem',
+      description:
+        'PHYSICAL SIDE EFFECT: mounts the selected USB filesystem if necessary and writes the latest complete plate-set gcode.3mf, identical to browser download. Same-Origin POST, no CORS, strict application/json up to 1 KiB. Only a server-issued storageId is accepted; no client paths. Does not start a printer. Single write at a time. Rechecks the device, pins the mount directory, uses exclusive creation, checks byte count and flushes before success. Existing files are never overwritten; repeated requests return 409 external_file_exists. No automatic retries.',
+      request: {
+        params,
+        query: z.object({}).strict(),
+        headers: z.object({
+          Origin: z.url().openapi({ example: 'http://raspberrypi.local:3000' }),
+        }),
+        body: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: ExternalWriteSchema,
+              example: { storageId: 'a'.repeat(64) },
+            },
+          },
+        },
+      },
+      responses: {
+        200: {
+          description: 'USB write flushed successfully',
+          content: { 'application/json': { schema: ExternalWriteResultSchema } },
+        },
+        403: error('Missing or mismatched Origin'),
+        415: error('USB write requires application/json'),
+        ...errors,
+      },
+    }),
+    async (c) => {
+      const { group } = await preview.selection(c.req.valid('param').uuid);
+      return c.json(
+        await externalStorage().write(group.fileId, c.req.valid('json').storageId),
         200,
       );
     },

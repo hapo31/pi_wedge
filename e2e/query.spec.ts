@@ -80,7 +80,7 @@ test('loads metadata once, retains statistics after G-code failure, and serializ
     await expect(page.getByRole('alert')).toContainText('容量上限');
     await expect(page.getByText('3分', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'ダウンロード', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: '印刷', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: '書き込む', exact: true })).toBeDisabled();
     await expect.poll(() => thumbnails.length).toBe(1);
     pending.release();
     await expect(page.locator('.plate-thumbnails img')).toHaveCount(2);
@@ -91,67 +91,6 @@ test('loads metadata once, retains statistics after G-code failure, and serializ
   } finally {
     pending.release();
   }
-});
-
-test('refreshes only AMS and hides stale supply information after a failed refresh', async ({
-  page,
-}) => {
-  let dataRequests = 0,
-    textRequests = 0,
-    statusRequests = 0;
-  const status = {
-    observedAt: '2026-10-22T00:00:00.000Z',
-    amsConnected: true,
-    externalSpoolActive: false,
-    currentSlot: 0,
-    slots: [0, 1, 2, 3].map((slot) => ({
-      slot,
-      present: true,
-      material: 'PLA',
-      color: '#ffffff',
-      active: slot === 0,
-    })),
-  };
-  await page.route(endpoints, (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname.endsWith('/data')) {
-      dataRequests++;
-      return route.fulfill({ json: data(first, true) });
-    }
-    if (url.pathname.endsWith('/gcode')) {
-      textRequests++;
-      return route.fulfill({ contentType: 'text/plain', body: GCODE });
-    }
-    if (url.pathname.endsWith('/thumbnail'))
-      return route.fulfill({ contentType: 'image/svg+xml', body: image });
-    if (url.pathname.endsWith('/printer')) {
-      statusRequests++;
-      return statusRequests === 2
-        ? route.fulfill({ status: 503, json: { error: { code: 'printer_status_unavailable' } } })
-        : route.fulfill({ json: status });
-    }
-    throw new Error('Unexpected request');
-  });
-  await page.goto(`/preview/${plateId}/${first}`);
-  await expect(page.getByRole('slider', { name: 'レイヤー', exact: true })).toBeEnabled();
-  await page.getByRole('button', { name: 'AMS スロット2', exact: true }).click();
-  const canvas = await page.locator('canvas').elementHandle();
-  await page.getByRole('button', { name: '更新', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('AMSの状態を取得できません');
-  await expect(page.getByRole('button', { name: 'AMS スロット2', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '印刷', exact: true })).toBeDisabled();
-  await page.getByRole('button', { name: '更新', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'AMS スロット2', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await expect(page.getByRole('button', { name: '印刷', exact: true })).toBeEnabled();
-  expect(
-    await page.locator('canvas').evaluate((element, original) => element === original, canvas),
-  ).toBe(true);
-  expect(dataRequests).toBe(1);
-  expect(textRequests).toBe(1);
-  expect(statusRequests).toBe(3);
 });
 
 test('retains the plate list on metadata failure and recovers by selecting another plate', async ({
@@ -179,7 +118,7 @@ test('retains the plate list on metadata failure and recovers by selecting anoth
   const navigation = await page.locator('.plate-thumbnails').elementHandle();
   await page.getByRole('button', { name: 'プレート 2', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('保存済みファイルを読み込めません');
-  await expect(page.getByRole('button', { name: '印刷', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '書き込む', exact: true })).toBeDisabled();
   expect(
     await page
       .locator('.plate-thumbnails')

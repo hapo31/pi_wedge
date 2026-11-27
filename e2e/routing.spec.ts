@@ -9,9 +9,9 @@ const plates = Array.from({ length: 12 }, (_, index) => ({
 }));
 const first = plates[0]!;
 const second = plates[1]!;
-const third = plates[2]!;
 const fourth = plates[3]!;
-const endpoints = /\/preview\/[^/]+\/(?:data|gcode|printer|print|download|thumbnail)(?:\?.*)?$/;
+const endpoints =
+  /\/preview\/[^/]+\/(?:data|gcode|printer|print|external-storage|download|thumbnail)(?:\?.*)?$/;
 
 function gate() {
   let release!: () => void;
@@ -71,6 +71,8 @@ for (const viewport of [
     await page.route(endpoints, async (route) => {
       const url = new URL(route.request().url());
       const selected = url.searchParams.get('previewId') ?? first.id;
+      if (url.pathname.endsWith('/external-storage'))
+        return route.fulfill({ json: { devices: [] } });
       if (url.pathname.endsWith('/thumbnail')) {
         thumbnails++;
         return thumbnail(route);
@@ -157,7 +159,7 @@ for (const viewport of [
         'aria-pressed',
         'true',
       );
-      await expect(page.getByRole('button', { name: '印刷', exact: true })).toBeDisabled();
+      await expect(page.getByRole('button', { name: '書き込む', exact: true })).toBeDisabled();
       pending.release();
       await ready(page);
       await expect(page.getByText('12分', { exact: true })).toBeVisible();
@@ -185,14 +187,14 @@ for (const viewport of [
 }
 
 test.describe('classic browser scrollbars', () => {
-  test('keeps the plate list position, width and page scroll while the AMS sidebar loads', async ({
+  test('keeps the plate list position, width and page scroll while the USB sidebar loads', async ({
     playwright,
     baseURL,
   }) => {
     const browser = await playwright.chromium.launch({
       headless: true,
       // Chromium otherwise hides the scrollbar and masks the width change when
-      // the AMS sidebar disappears while the next plate's metadata is loading.
+      // the USB sidebar disappears while the next plate's metadata is loading.
       ignoreDefaultArgs: ['--hide-scrollbars'],
       args: ['--enable-unsafe-swiftshader', '--disable-features=OverlayScrollbar'],
     });
@@ -205,6 +207,8 @@ test.describe('classic browser scrollbars', () => {
     await page.route(endpoints, async (route) => {
       const url = new URL(route.request().url());
       const selected = url.searchParams.get('previewId') ?? first.id;
+      if (url.pathname.endsWith('/external-storage'))
+        return route.fulfill({ json: { devices: [] } });
       if (url.pathname.endsWith('/thumbnail')) return thumbnail(route);
       if (url.pathname.endsWith('/gcode'))
         return route.fulfill({ contentType: 'text/plain', body: GCODE });
@@ -254,9 +258,12 @@ test.describe('classic browser scrollbars', () => {
       });
     try {
       await page.goto(`/preview/${plateId}/${first.id}`);
-      await page.addStyleTag({ content: '::-webkit-scrollbar { width: 15px; height: 15px; }' });
+      await page.addStyleTag({
+        content:
+          '::-webkit-scrollbar { width: 15px; height: 15px; } .export-panel { padding-bottom: 450px; }',
+      });
       await ready(page);
-      await expect(page.getByRole('button', { name: 'AMS スロット4', exact: true })).toBeVisible();
+      await expect(page.getByLabel('外部ストレージ', { exact: true })).toBeVisible();
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
       const original = await snapshot();
       expect(original.bodyHeight).toBeGreaterThan(original.viewportHeight);
@@ -265,14 +272,14 @@ test.describe('classic browser scrollbars', () => {
       await page.getByRole('button', { name: 'プレート 2', exact: true }).click();
       await expect.poll(() => secondRequests).toBe(1);
       await expect(page.getByRole('status').filter({ hasText: '読み込み中…' })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'AMS スロット4', exact: true })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: '書き込む', exact: true })).toBeDisabled();
       const loading = await snapshot();
       for (const dimension of ['x', 'y', 'width', 'height'] as const)
         expect.soft(Math.abs(loading.list[dimension] - original.list[dimension])).toBeLessThan(1);
       expect.soft(loading.scrollY).toBe(original.scrollY);
       pending.release();
       await ready(page);
-      await expect(page.getByRole('button', { name: 'AMS スロット4', exact: true })).toBeVisible();
+      await expect(page.getByLabel('外部ストレージ', { exact: true })).toBeVisible();
       const completed = await snapshot();
       expect(completed.bodyHeight).toBeGreaterThan(completed.viewportHeight);
       for (const dimension of ['x', 'y', 'width', 'height'] as const)
@@ -285,126 +292,6 @@ test.describe('classic browser scrollbars', () => {
       await browser.close();
     }
   });
-});
-
-test('ignores a late plate response and restores each plate print outcome and AMS settings', async ({
-  page,
-}) => {
-  const pending = gate();
-  const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  let secondRequests = 0;
-  let secondResponseFinished = false;
-  const prints: { previewId: string; key: string; settings: unknown }[] = [];
-  await page.route(endpoints, async (route) => {
-    const url = new URL(route.request().url());
-    const selected = url.searchParams.get('previewId') ?? first.id;
-    if (url.pathname.endsWith('/thumbnail')) return thumbnail(route);
-    if (url.pathname.endsWith('/gcode'))
-      return route.fulfill({
-        contentType: 'text/plain',
-        body:
-          selected === third.id
-            ? GCODE + 'G1 Z0.6\nG1 X30 Y30 E1\nG1 Z0.8\nG1 X40 Y40 E1\n'
-            : GCODE,
-      });
-    if (url.pathname.endsWith('/printer'))
-      return route.fulfill({
-        json: {
-          observedAt: '2026-10-21T04:00:00.000Z',
-          gcodeState: 'IDLE',
-          amsConnected: true,
-          currentSlot: null,
-          externalSpoolActive: true,
-          slots: [
-            {
-              slot: 1,
-              present: true,
-              material: 'PLA',
-              color: '#FFFFFF',
-              remainingPercent: 100,
-              active: false,
-            },
-          ],
-        },
-      });
-    if (url.pathname.endsWith('/print')) {
-      const key = route.request().headers()['idempotency-key']!;
-      prints.push({ previewId: selected, key, settings: route.request().postDataJSON() });
-      return route.fulfill({
-        status: selected === first.id ? 504 : 200,
-        json: {
-          id: key,
-          state: selected === first.id ? 'unknown' : 'accepted',
-          error: null,
-        },
-      });
-    }
-    if (url.pathname.endsWith('/data')) {
-      if (selected === second.id) {
-        secondRequests++;
-        await pending.promise;
-      }
-      await route.fulfill({ json: metadata(selected, 3, true) });
-      if (selected === second.id) secondResponseFinished = true;
-      return;
-    }
-    return route.abort();
-  });
-  try {
-    await page.goto(`/preview/${plateId}/${first.id}`);
-    await ready(page);
-    await page.getByRole('button', { name: 'AMS スロット2', exact: true }).click();
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.getByRole('button', { name: '印刷', exact: true }).click();
-    await expect(page.getByRole('button', { name: '結果不明', exact: true })).toBeDisabled();
-    await page.getByRole('button', { name: 'プレート 2', exact: true }).click();
-    await expect.poll(() => secondRequests).toBe(1);
-    await page.getByRole('button', { name: 'プレート 3', exact: true }).click();
-    await expect(page).toHaveURL(`/preview/${plateId}/${third.id}`);
-    await ready(page);
-    pending.release();
-    await expect.poll(() => secondResponseFinished).toBe(true);
-    await expect(page.getByRole('button', { name: 'プレート 3', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await expect(page.getByRole('slider', { name: 'レイヤー', exact: true })).toHaveAttribute(
-      'max',
-      '4',
-    );
-    await expect(page.getByText('9分', { exact: true })).toBeVisible();
-    await expect(page.getByLabel('外部スプール', { exact: true })).toBeChecked();
-    await expect(page.getByRole('button', { name: '印刷', exact: true })).toBeEnabled();
-    page.once('dialog', (dialog) => {
-      expect(dialog.message()).toContain('プレート 3');
-      expect(dialog.message()).toContain('供給元: 外部スプール');
-      void dialog.accept();
-    });
-    await page.getByRole('button', { name: '印刷', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'もう一度印刷', exact: true })).toBeEnabled();
-    await page.getByRole('button', { name: 'プレート 1', exact: true }).click();
-    await ready(page);
-    await expect(page.getByRole('button', { name: '結果不明', exact: true })).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'AMS スロット2', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await page.goBack();
-    await expect(page).toHaveURL(`/preview/${plateId}/${third.id}`);
-    await ready(page);
-    await expect(page.getByRole('button', { name: 'もう一度印刷', exact: true })).toBeEnabled();
-    expect(prints).toHaveLength(2);
-    expect(prints[0]).toMatchObject({
-      previewId: first.id,
-      settings: { useAms: true, amsMapping: [1] },
-    });
-    expect(prints[1]).toMatchObject({ previewId: third.id, settings: { useAms: false } });
-    expect(prints[0]!.key).not.toBe(prints[1]!.key);
-    expect(errors).toEqual([]);
-  } finally {
-    pending.release();
-  }
 });
 
 test('opens history and canonical preview links in the same document', async ({ page }) => {
@@ -431,6 +318,7 @@ test('opens history and canonical preview links in the same document', async ({ 
   let prints = 0;
   await page.route(endpoints, (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/external-storage')) return route.fulfill({ json: { devices: [] } });
     if (url.pathname.endsWith('/thumbnail')) return thumbnail(route);
     if (url.pathname.endsWith('/gcode'))
       return route.fulfill({ contentType: 'text/plain', body: GCODE });
@@ -471,7 +359,7 @@ test('opens history and canonical preview links in the same document', async ({ 
   await expectSameDocument();
 });
 
-test('normalizes legacy history and plate ID links while preserving the preview print outcome', async ({
+test('normalizes legacy history and plate ID links without restoring obsolete print actions', async ({
   page,
 }) => {
   const canonical = `/preview/${plateId}/${first.id}`;
@@ -500,6 +388,7 @@ test('normalizes legacy history and plate ID links while preserving the preview 
   let prints = 0;
   await page.route(endpoints, (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/external-storage')) return route.fulfill({ json: { devices: [] } });
     if (url.pathname.endsWith('/thumbnail')) return thumbnail(route);
     if (url.pathname.endsWith('/gcode'))
       return route.fulfill({ contentType: 'text/plain', body: GCODE });
@@ -531,22 +420,20 @@ test('normalizes legacy history and plate ID links while preserving the preview 
   });
   await page.goto(canonical);
   await ready(page);
-  page.once('dialog', (dialog) => dialog.accept());
-  await page.getByRole('button', { name: '印刷', exact: true }).click();
-  await expect(page.getByRole('button', { name: '結果不明', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '印刷', exact: true })).toHaveCount(0);
   await page.getByRole('link', { name: '履歴', exact: true }).click();
   const legacy = page.getByRole('link', { name: /legacy.stl/ });
   await expect(legacy).toHaveAttribute('href', `/preview/${first.id}`);
   await legacy.click();
   await expect(page).toHaveURL(canonical);
   await ready(page);
-  await expect(page.getByRole('button', { name: '結果不明', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '書き込む', exact: true })).toBeDisabled();
   await page.locator('.preview-ids summary').click();
   await expect(page.locator('.preview-ids dd').nth(0)).toHaveText(plateId);
   await expect(page.locator('.preview-ids dd').nth(1)).toHaveText(first.id);
   await page.getByRole('link', { name: plateId, exact: true }).click();
   await expect(page).toHaveURL(canonical);
   await ready(page);
-  await expect(page.getByRole('button', { name: '結果不明', exact: true })).toBeDisabled();
-  expect(prints).toBe(1);
+  await expect(page.getByRole('button', { name: '書き込む', exact: true })).toBeDisabled();
+  expect(prints).toBe(0);
 });

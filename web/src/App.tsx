@@ -18,7 +18,7 @@ export function usePreviewLayout() {
 }
 
 // The parent route survives changes to $previewId. The child owns the selected
-// toolpath/print state; this layout owns the list, blob URLs and scroll position.
+// toolpath/export state; this layout owns the list, blob URLs and scroll position.
 export function App() {
   const { plateId } = previewRoute.useParams();
   const { previewId = '' } = useParams({ strict: false });
@@ -52,10 +52,6 @@ export function App() {
           <Link className="header-link" to="/history">
             履歴
           </Link>
-          <div className="connection">
-            <span className={data?.printerEnabled ? 'dot active' : 'dot'} />
-            {data?.printerEnabled ? 'プリンター設定済み' : 'プリンター未設定'}
-          </div>
         </header>
         <main className={`workspace${plates.length > 1 ? ' has-plates' : ''}`}>
           <Outlet />

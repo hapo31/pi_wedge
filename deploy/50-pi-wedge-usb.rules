@@ -1,0 +1,12 @@
+// Install in /etc/polkit-1/rules.d/ for the service account used by pi_wedge.service.
+polkit.addRule(function (action, subject) {
+  if (
+    subject.user === 'pi_wedge' &&
+    (action.id === 'org.freedesktop.udisks2.filesystem-mount' ||
+      action.id === 'org.freedesktop.udisks2.filesystem-mount-other-seat') &&
+    action.lookup('drive.removable.bus') === 'usb' &&
+    action.lookup('id.usage') === 'filesystem'
+  ) {
+    return polkit.Result.YES;
+  }
+});

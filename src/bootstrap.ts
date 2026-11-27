@@ -1,3 +1,5 @@
+import { LinuxExternalStorage } from './adapters/external-storage.js';
+import { ExternalStorageService } from './services/external-storage.js';
 import { resolve } from 'node:path';
 import type { Config } from './config.js';
 import { Repository } from './adapters/repository.js';
@@ -18,6 +20,7 @@ export interface Services {
   printer: PrinterService;
   config: Config;
   preview?: PreviewService;
+  externalStorage?: ExternalStorageService;
 }
 export async function bootstrap(config: Config) {
   const repository = new Repository(resolve(config.DATA_DIR, 'metadata.sqlite'));
@@ -58,6 +61,7 @@ export async function bootstrap(config: Config) {
     config.MAX_UPLOAD_MB * 1048576,
     config.MAX_ARTIFACT_MB * 1048576,
   );
+  const externalStorage = new ExternalStorageService(files, new LinuxExternalStorage());
   const nativeRunner = new ProcessRunner(config.COMMAND_TIMEOUT_MS);
   const toolRunner =
     config.TOOLS_BACKEND === 'docker'
@@ -108,8 +112,10 @@ export async function bootstrap(config: Config) {
     printer,
     config,
     preview,
+    externalStorage,
     ready,
     async close() {
+      await externalStorage.stop();
       await jobs.stop();
       await printer.stop();
       repository.db
