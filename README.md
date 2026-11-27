@@ -64,7 +64,7 @@ MCPクライアントには `http://サーバーのLAN-IP:3000/mcp` をStreamabl
 
 造形完了・品質、停止REST API経由の実機キャンセル、AMS供給・複数プレートの実印刷、Pi 5の最大入力性能、実スマートフォンでの受入れは未検証。[検証記録・残る受入れ確認 #10](https://github.com/hapo31/pi_wedge/issues/10)で管理する。
 
-クラウド印刷は未実装。Handy併用の印刷経路は[Issue #1](https://github.com/hapo31/pi_wedge/issues/1)、[接続方式の調査 #6](https://github.com/hapo31/pi_wedge/issues/6)、[Connect詳細調査 #7](https://github.com/hapo31/pi_wedge/issues/7)を参照。
+クラウド印刷とBambu Connect連携は未実装。LAN Only / Developer ModeとHandyは併用できない。Handyを維持する場合は通常モードのまま、Windows/Macへ成果物をダウンロードしてConnectで印刷する手順がある（当環境での互換性・実印刷は未検証）。[手順と制約](docs/printer.md#handyとの併用とbambu-connect)、[調査・未確認事項 #1](https://github.com/hapo31/pi_wedge/issues/1)を参照。
 
 ## ドキュメント
 

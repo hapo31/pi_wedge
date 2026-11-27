@@ -1,6 +1,25 @@
 # A1 mini LAN通信
 
-現行実装は以下のLAN用アダプターで、クラウド印刷は未実装。LAN Onlyを使わずHandyと併用する方式は[Issue #1](https://github.com/hapo31/pi_wedge/issues/1)、[接続方式の調査 #6](https://github.com/hapo31/pi_wedge/issues/6)、[Connect詳細調査 #7](https://github.com/hapo31/pi_wedge/issues/7)で扱う。
+現行実装は以下のLAN用アダプターで、クラウド印刷とBambu Connect連携は未実装。Handy併用の調査・未確認事項・実装は[Issue #1](https://github.com/hapo31/pi_wedge/issues/1)で管理する。
+
+## Handyとの併用とBambu Connect
+
+[公式LANモード説明](https://wiki.bambulab.com/en/knowledge-sharing/enable-lan-mode)では、LAN Onlyを有効にするとBambu Handyと印刷履歴が利用できない。[Developer Mode](https://wiki.bambulab.com/en/software/third-party-integration)もクラウドへ接続できない。LAN内でpi_wedgeを使うことと、プリンターのLAN Only設定は別である。Handyを維持する構成ではLAN Only / Developer ModeをOFFにし、クラウドへの接続とアカウントの紐付けを維持する。
+
+[Bambu Connectの公開仕様](https://wiki.bambulab.com/en/software/bambu-connect)はWindows 10以降のx86_64、macOS 13以降のarm64 / x86_64に対応し、Linuxは開発中。PiのLinux ARM64で動かす公式配布は掲載されていない。Connectへクラウドアカウントでログインすると紐付いたプリンターを選択できるが、当環境のA1 miniでHandyとの同時利用は未検証。
+
+公開URLは `bambu-connect://import-file` に `path`・`name`（各値をencodeURIComponentでエンコード）と `version=1.0.0` を渡す。`path`はConnectが動くPC内の絶対ファイルパスであり、PiのパスやダウンロードURLではない。公開仕様には印刷先・AMS・プレートの自動指定、即時印刷、受付通知の契約がない。Connectの起動やファイル読み込みを、印刷APIの`accepted`として扱わない。
+
+既存機能でConnectへ手動で渡す手順は以下のとおり。この手順はPC上の最終操作を必要とし、プレビューだけでの印刷開始は未対応。
+
+1. Windows/Macへ公式Connectを導入し、Handyと同じアカウントへログインする。LAN OnlyをOFFにしたA1 miniが双方に表示されることを確認する。
+2. 同じPCのブラウザでプレビューを開き、「ダウンロード」で `.gcode.3mf` を保存する。複数プレートでは集合全体がダウンロードされる。
+3. Connectへファイルを読み込み、プレビューで確認したプレート、A1 mini、プレート種類、フィラメントと供給元を選び直す。プレビューのAMS選択はConnectへ引き継がれない。読み込み互換性は未検証のため、形状・枚数・設定が一致するまで送信しない。
+4. ベッドと材料を確認した本人がConnectのSendで印刷を開始する。Connectの受付、実機開始、Handyでの状態表示を別々に確認する。
+
+スマホのブラウザからPCのConnectを直接起動することはできない。PC中継を追加する場合は受け渡し用の永続状態と重複防止が必要で、印刷受付とは分離する。PiとスマホのみでHandyを維持して開始する公式の公開経路は確認できていない。Local ServerのHTTP API / SDKはConnectとは別製品で、Handy併用・A1 mini対応・利用条件・ARM64対応の確認が必要。検証対象と残項目は[Issue #1](https://github.com/hapo31/pi_wedge/issues/1)を参照。
+
+## LANアダプター
 
 FTPS（implicit TLS :990）で.gcode.3mfを転送、MQTT TLS :8883 / device/{serial}/requestにproject_fileをpublish、device/{serial}/reportで応答を読む。ユーザーbblp、アクセスコードとIP/serialはenv、ログに出さない。basic-ftp/mqttはJavaScript実装でARM64追加バイナリ不要。
 
