@@ -26,13 +26,25 @@ async function flatten(group, name, seen = new Set()) {
   return result;
 }
 await mkdir(out, { recursive: true });
-for (const [file, group, name] of [
-  ['machine.json', 'machine', 'Bambu Lab A1 mini 0.4 nozzle'],
-  ['process.json', 'process', '0.20mm Standard @BBL A1M'],
-  ['filament.json', 'filament', 'Generic PLA @BBL A1M'],
+for (const [id, machine, process, filament] of [
+  [
+    'a1-mini-0.4',
+    'Bambu Lab A1 mini 0.4 nozzle',
+    '0.20mm Standard @BBL A1M',
+    'Generic PLA @BBL A1M',
+  ],
+  ['p2s-0.4', 'Bambu Lab P2S 0.4 nozzle', '0.20mm Standard @BBL P2S', 'Generic PLA @BBL P2S'],
 ]) {
-  const profile = await flatten(group, name);
-  await writeFile(join(out, file), JSON.stringify(profile, null, 2) + '\n');
+  const dir = id === 'a1-mini-0.4' ? out : join(out, id);
+  await mkdir(dir, { recursive: true });
+  for (const [file, group, name] of [
+    ['machine.json', 'machine', machine],
+    ['process.json', 'process', process],
+    ['filament.json', 'filament', filament],
+  ]) {
+    const profile = await flatten(group, name);
+    await writeFile(join(dir, file), JSON.stringify(profile, null, 2) + '\n');
+  }
 }
 await writeFile(
   join(out, 'manifest.json'),
@@ -47,4 +59,4 @@ await writeFile(
     2,
   ) + '\n',
 );
-console.info(`A1 mini / 0.4mm / Generic PLA profiles prepared: ${out}`);
+console.info(`A1 mini + P2S / 0.4mm / Generic PLA profiles prepared: ${out}`);

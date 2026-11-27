@@ -80,10 +80,10 @@ def move(item, dx, dy):
     item.set('transform', ' '.join(format(n, '.12g') for n in matrix))
 
 
-def origin(plate, count):
+def origin(plate, count, size):
     # Orca PartPlate: ceil(sqrt(count)) columns, bed dimension * 1.2 stride.
     cols = math.ceil(math.sqrt(count))
-    return ((plate - 1) % cols * 216, -((plate - 1) // cols) * 216)
+    return ((plate - 1) % cols * size * 1.2, -((plate - 1) // cols) * size * 1.2)
 
 
 def mesh_objects(z, name):
@@ -245,9 +245,15 @@ def append(parent_path, new_path, output_path, limit):
         settings, added_settings = xml(parent, SETTINGS), xml(new, SETTINGS)
         info, added_info = xml(parent, INFO), xml(new, INFO)
         require(len(added_settings.findall('plate')) == 1 and len(added_info.findall('plate')) == 1)
+        printer_model = None
+        size = None
         for z in (parent, new):
             project = json.loads(read(z, 'Metadata/project_settings.config'))
-            require(project.get('printer_model') == 'Bambu Lab A1 mini' and project.get('nozzle_diameter') == ['0.4'])
+            model_name = project.get('printer_model')
+            require(model_name in ('Bambu Lab A1 mini', 'Bambu Lab P2S') and project.get('nozzle_diameter') == ['0.4'])
+            require(printer_model is None or printer_model == model_name)
+            printer_model = model_name
+            size = 180 if model_name == 'Bambu Lab A1 mini' else 256
         resources = model.find(f'{{{CORE}}}resources')
         build = model.find(f'{{{CORE}}}build')
         added_resources = added_model.find(f'{{{CORE}}}resources')
@@ -296,7 +302,7 @@ def append(parent_path, new_path, output_path, limit):
             instances[oid] = index + 1
             p = instance_plate.get((oid, index))
             require(p is not None)
-            before, after = origin(p, numbers[-1]), origin(p, plate)
+            before, after = origin(p, numbers[-1], size), origin(p, plate, size)
             move(item, after[0] - before[0], after[1] - before[1])
         for obj in added_resources:
             obj = copy.deepcopy(obj)
@@ -306,7 +312,7 @@ def append(parent_path, new_path, output_path, limit):
         for item in added_build:
             item = copy.deepcopy(item)
             references(item)
-            move(item, *origin(plate, plate))
+            move(item, *origin(plate, plate, size))
             build.append(item)
         for obj in added_settings.findall('object'):
             obj = copy.deepcopy(obj)

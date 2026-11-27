@@ -16,6 +16,7 @@ export type PreviewData = {
   file: Metadata;
   displayName: string;
   printerEnabled: boolean;
+  printerProfile?: 'a1-mini-0.4' | 'p2s-0.4';
   plate: number;
   plateId: string;
   previewId: string;

@@ -43,6 +43,12 @@ export class PrinterService {
         'A1 mini printing requires a server-generated gcode.3mf UUID',
         409,
       );
+    if (file.sliceOptions?.printerProfile === 'p2s-0.4')
+      throw new AppError(
+        'printer_profile_mismatch',
+        'The configured LAN printer supports A1 mini slices only',
+        409,
+      );
     return file;
   }
   private async withFile<T>(id: string, fn: (path: string) => Promise<T>) {

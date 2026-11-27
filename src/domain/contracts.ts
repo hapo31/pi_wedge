@@ -34,7 +34,11 @@ export interface Slicer {
   slice(input: ModelFile, options: SliceOptions, parent?: ParentPlateInput): Promise<SliceResult>;
 }
 export interface ModelConverter {
-  convert(input: ModelFile, options: SliceOptions['mesh']): Promise<ModelFile>;
+  convert(
+    input: ModelFile,
+    options: SliceOptions['mesh'],
+    printerProfile?: SliceOptions['printerProfile'],
+  ): Promise<ModelFile>;
 }
 export interface Printer {
   readStatus(): Promise<PrinterStatus>;

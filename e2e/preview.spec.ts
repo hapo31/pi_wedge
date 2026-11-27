@@ -404,3 +404,73 @@ test('switches thumbnail previews with nested URLs, history navigation and indep
     true,
   );
 });
+
+test('switches from A1 mini to a P2S reslice and shows the larger build volume', async ({
+  page,
+}) => {
+  const resultId = 'a8979c43-b9a6-4d6d-a733-7347800130af';
+  const jobId = 'b8979c43-b9a6-4d6d-a733-7347800130af';
+  let slices = 0,
+    prints = 0;
+  await page.route(
+    /\/preview\/[^/]+\/(?:data|gcode|printer|print|slices)(?:\/[^?]+)?(?:\?.*)?$/,
+    async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/gcode'))
+        return route.fulfill({ contentType: 'text/plain', body: GCODE });
+      if (url.pathname.endsWith('/printer')) return route.fulfill({ json: ams });
+      if (url.pathname.endsWith('/print')) {
+        prints++;
+        return route.abort();
+      }
+      if (url.pathname.endsWith('/slices')) {
+        slices++;
+        expect(route.request().method()).toBe('POST');
+        expect(route.request().postDataJSON()).toEqual({ printerProfile: 'p2s-0.4' });
+        expect(route.request().headers().origin).toBe(new URL(page.url()).origin);
+        return route.fulfill({
+          status: 202,
+          json: { id: jobId, state: 'queued', resultFileId: null, error: null },
+        });
+      }
+      if (url.pathname.endsWith(`/slices/${jobId}`))
+        return route.fulfill({
+          json: { id: jobId, state: 'succeeded', resultFileId: resultId, error: null },
+        });
+      const p2s = url.pathname.includes(resultId);
+      return route.fulfill({
+        json: {
+          displayName: 'wide.stl',
+          printerProfile: p2s ? 'p2s-0.4' : 'a1-mini-0.4',
+          printerEnabled: !p2s,
+          file: {
+            id: p2s ? resultId : id,
+            name: 'wide.gcode.3mf',
+            format: 'gcode.3mf',
+            state: 'ready',
+          },
+        },
+      });
+    },
+  );
+  await page.route(`**/preview/${resultId}`, (route) =>
+    route.fulfill({ status: 302, headers: { Location: `/preview/${resultId}/${resultId}` } }),
+  );
+  await page.goto(`/preview/${id}/${id}`);
+  await expect(page.getByRole('slider', { name: 'レイヤー', exact: true })).toBeEnabled();
+  await expect(page.locator('.plate-label')).toContainText('180 × 180 × 180 mm');
+  await page.getByLabel('プリンター', { exact: true }).selectOption('p2s-0.4');
+  await expect(page.getByText('スライス中…', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('プリンター', { exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '印刷', exact: true })).toBeDisabled();
+  await expect(page).toHaveURL(`/preview/${resultId}/${resultId}`);
+  await expect(page.getByRole('slider', { name: 'レイヤー', exact: true })).toBeEnabled();
+  await expect(page.locator('.plate-label')).toContainText('P2S');
+  await expect(page.locator('.plate-label')).toContainText('256 × 256 × 256 mm');
+  await expect(page.getByLabel('プリンター', { exact: true })).toHaveValue('p2s-0.4');
+  await expect(page.getByRole('button', { name: '印刷', exact: true })).toBeDisabled();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(slices).toBe(1);
+  expect(prints).toBe(0);
+});

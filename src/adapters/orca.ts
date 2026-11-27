@@ -1,6 +1,7 @@
 import { readFile, writeFile, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Slicer, ModelFile, SliceResult, ParentPlateInput } from '../domain/contracts.js';
+import { PRINTER_PROFILES } from '../domain/printers.js';
 import type { SliceOptions } from '../domain/schemas.js';
 import type { CommandRunner } from './command.js';
 import type { Config } from '../config.js';
@@ -17,7 +18,11 @@ export class OrcaSlicerAdapter implements Slicer {
     options: SliceOptions,
     parent?: ParentPlateInput,
   ): Promise<SliceResult> {
-    const dir = resolve(this.config.PROFILE_DIR);
+    const profile = PRINTER_PROFILES[options.printerProfile];
+    const dir = resolve(
+      this.config.PROFILE_DIR,
+      ...(options.printerProfile === 'a1-mini-0.4' ? [] : [options.printerProfile]),
+    );
     let processProfile: Record<string, unknown>;
     try {
       const machine = JSON.parse(await readFile(join(dir, 'machine.json'), 'utf8')) as Record<
@@ -33,7 +38,7 @@ export class OrcaSlicerAdapter implements Slicer {
         unknown
       >;
       if (
-        machine.printer_model !== 'Bambu Lab A1 mini' ||
+        machine.printer_model !== profile.name ||
         JSON.stringify(machine.nozzle_diameter) !== '["0.4"]' ||
         filament.inherits ||
         machine.inherits ||
@@ -43,7 +48,7 @@ export class OrcaSlicerAdapter implements Slicer {
     } catch {
       throw new AppError(
         'profiles_unavailable',
-        'Prepare flattened A1 mini profiles before slicing',
+        `Prepare flattened ${profile.name} profiles before slicing`,
         503,
       );
     }

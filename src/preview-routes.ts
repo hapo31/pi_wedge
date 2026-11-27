@@ -15,6 +15,7 @@ import {
   Uuid,
   HistoryResponseSchema,
   SliceNameSchema,
+  SliceOptionsSchema,
 } from './domain/schemas.js';
 import type { PreviewService } from './services/preview.js';
 
@@ -108,6 +109,7 @@ export function registerPreviewRoutes(
                   }),
                   displayName: z.string(),
                   printerEnabled: z.boolean(),
+                  printerProfile: z.enum(['a1-mini-0.4', 'p2s-0.4']),
                   plateId: Uuid,
                   previewId: Uuid,
                   plate: z.number().int(),
@@ -120,14 +122,125 @@ export function registerPreviewRoutes(
         ...errors,
       },
     }),
-    async (c) =>
-      c.json(
+    async (c) => {
+      const details = await preview.details(
+        c.req.valid('param').uuid,
+        c.req.valid('query').previewId,
+      );
+      return c.json(
         {
-          ...(await preview.details(c.req.valid('param').uuid, c.req.valid('query').previewId)),
-          printerEnabled: services.config.PRINTER_ENABLED,
+          ...details,
+          printerEnabled:
+            services.config.PRINTER_ENABLED && details.printerProfile === 'a1-mini-0.4',
         },
         200,
-      ),
+      );
+    },
+  );
+  const slicePath = '/preview/:uuid/slices';
+  app.use(slicePath, async (c, next) => {
+    if (c.req.method === 'POST' && c.req.header('Origin') !== new URL(c.req.url).origin)
+      throw new AppError(
+        'forbidden_origin',
+        'Slice must be requested from the same preview origin',
+        403,
+      );
+    await next();
+  });
+  app.use(
+    slicePath,
+    bodyLimit({
+      maxSize: 1024,
+      onError: (c) =>
+        c.json({ error: { code: 'too_large', message: 'Request size limit exceeded' } }, 413),
+    }),
+  );
+  const browserSlice = z
+    .object({ printerProfile: SliceOptionsSchema.shape.printerProfile.removeDefault() })
+    .strict();
+  const browserJob = z.object({
+    id: Uuid,
+    state: z.enum(['queued', 'running', 'succeeded', 'failed']),
+    resultFileId: Uuid.nullable(),
+    error: ErrorResponse.shape.error.nullable(),
+  });
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/preview/{uuid}/slices',
+      operationId: 'resliceBrowserPreview',
+      security: [],
+      summary: 'Reslice a ready preview for another printer',
+      description:
+        'Trusted LAN. Same-Origin POST, no CORS, application/json up to 1 KiB. Reuses the stored source model and slice options, changing only the allowlisted printer profile. Creates a new independent slice, leaving existing plates intact. Bounded single-worker queue. Never uploads to or starts a printer.',
+      request: {
+        params,
+        query: PreviewSelectionQuery,
+        headers: z.object({ Origin: z.url() }),
+        body: {
+          required: true,
+          content: {
+            'application/json': { schema: browserSlice, example: { printerProfile: 'p2s-0.4' } },
+          },
+        },
+      },
+      responses: {
+        202: {
+          description: 'Queued slice; poll the job UUID under this preview',
+          content: { 'application/json': { schema: browserJob } },
+        },
+        403: error('Missing or mismatched Origin'),
+        ...errors,
+      },
+    }),
+    async (c) => {
+      const { selected } = await preview.selection(
+        c.req.valid('param').uuid,
+        c.req.valid('query').previewId,
+      );
+      const file = preview.file(selected.fileId);
+      if (!file.sourceModelId || !file.sliceOptions)
+        throw new AppError('wrong_kind', 'This preview has no reusable source model', 409);
+      const options = SliceOptionsSchema.parse({ ...file.sliceOptions, ...c.req.valid('json') });
+      const job = services.jobs.create(file.sourceModelId, options, file.displayName);
+      return c.json(
+        { id: job.id, state: job.state, resultFileId: job.resultFileId, error: job.error },
+        202,
+      );
+    },
+  );
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/preview/{uuid}/slices/{jobId}',
+      operationId: 'getBrowserReslice',
+      security: [],
+      summary: 'Read the reslice status for a ready preview',
+      description:
+        'Returns only job UUID, state, result UUID and bounded error for a job using this preview source. No source model or slice settings. Read-only; never prints.',
+      request: { params: params.extend({ jobId: Uuid }), query: PreviewSelectionQuery },
+      responses: {
+        200: {
+          description: 'queued/running/succeeded/failed; resultFileId is available only on success',
+          content: { 'application/json': { schema: browserJob } },
+        },
+        ...errors,
+      },
+    }),
+    async (c) => {
+      const { selected } = await preview.selection(
+        c.req.valid('param').uuid,
+        c.req.valid('query').previewId,
+      );
+      const file = preview.file(selected.fileId);
+      const job = services.jobs.get(c.req.valid('param').jobId);
+      if (!file.sourceModelId || job.modelId !== file.sourceModelId)
+        throw new AppError('job_not_found', 'Job does not belong to this preview source', 404);
+      return c.json(
+        { id: job.id, state: job.state, resultFileId: job.resultFileId, error: job.error },
+        200,
+      );
+    },
   );
   app.openapi(
     createRoute({

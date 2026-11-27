@@ -41,7 +41,7 @@ export const SliceNameSchema = z
   );
 export const SliceOptionsSchema = z
   .object({
-    printerProfile: z.literal('a1-mini-0.4').default('a1-mini-0.4'),
+    printerProfile: z.enum(['a1-mini-0.4', 'p2s-0.4']).default('a1-mini-0.4'),
     filamentProfile: z.literal('generic-pla').default('generic-pla'),
     layerHeight: z.number().min(0.08).max(0.28).default(0.2),
     infillDensity: z.number().min(0).max(100).default(15),

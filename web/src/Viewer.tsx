@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { PRINTER_PROFILES } from '../../src/domain/printers.js';
+import type { PrinterProfile } from '../../src/domain/printers.js';
 import { init } from 'gcode-preview';
 import { fitToolpath, parseToolpath, renderToolpath } from './toolpath.js';
 import type { WebGLPreview } from 'gcode-preview';
@@ -20,7 +22,16 @@ function setVisibility(preview: WebGLPreview, layer: number, single: boolean, tr
     });
   }
 }
-export function Viewer({ text, onReady }: { text: string; onReady: (ready: boolean) => void }) {
+export function Viewer({
+  text,
+  printerProfile,
+  onReady,
+}: {
+  text: string;
+  printerProfile: PrinterProfile;
+  onReady: (ready: boolean) => void;
+}) {
+  const machine = PRINTER_PROFILES[printerProfile];
   const canvas = useRef<HTMLCanvasElement>(null),
     preview = useRef<WebGLPreview | null>(null);
   const [count, setCount] = useState(0),
@@ -49,7 +60,7 @@ export function Viewer({ text, onReady }: { text: string; onReady: (ready: boole
       try {
         instance = init({
           canvas: element,
-          buildVolume: { x: 180, y: 180, z: 180 },
+          buildVolume: { x: machine.size, y: machine.size, z: machine.size },
           backgroundColor: '#101a25',
           extrusionColor: '#4bd5bc',
           travelColor: TRAVEL,
@@ -116,7 +127,7 @@ export function Viewer({ text, onReady }: { text: string; onReady: (ready: boole
       }
       preview.current = null;
     };
-  }, [text, onReady]);
+  }, [text, machine.size, onReady]);
   useEffect(() => {
     if (preview.current && !loading) setVisibility(preview.current, layer, single, travel);
   }, [layer, single, travel, loading]);
@@ -125,7 +136,10 @@ export function Viewer({ text, onReady }: { text: string; onReady: (ready: boole
       <div className="viewport">
         <canvas ref={canvas} aria-label="G-codeプレビュー" />
         <div className="plate-label">
-          A1 mini <span>180 × 180 × 180 mm</span>
+          {machine.name.replace('Bambu Lab ', '')}{' '}
+          <span>
+            {machine.size} × {machine.size} × {machine.size} mm
+          </span>
         </div>
         <div className="gesture-hint">ドラッグ: 回転 · スクロール: ズーム · 右ドラッグ: 移動</div>
         {loading && (

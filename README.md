@@ -2,7 +2,7 @@
 
 Raspberry Pi 5 8GBでSTL/STEPを非同期スライスし、SeaweedFSへ保存した成果物をUUIDで取得、ブラウザで3Dプレビューし、Bambu Lab A1 miniへLAN送信・印刷するTypeScriptサーバー。AIエージェント向けOpenAPI 3.1付き。運用はLAN内で完結。
 
-必要: Raspberry Pi OS 64bit、Node.js 24.x、npm、Docker/Compose。実スライスはOrcaSlicer ARM64、STEPはFreeCAD Python、必要時Xvfb。対象プリンターA1 mini/0.4mm/PLA。
+必要: Raspberry Pi OS 64bit、Node.js 24.x、npm、Docker/Compose。実スライスはOrcaSlicer ARM64、STEPはFreeCAD Python、必要時Xvfb。スライス対象はA1 mini（180mm）/ P2S（256mm、255mmモデル対応）、0.4mmノズル/PLA。LAN印刷はA1 mini向け。
 
 ## インストール・開発
 
@@ -43,6 +43,8 @@ AIにモデル作成を依頼→AIが認証済みAPIでSTL/STEPをスライス�
 MCPクライアントには `http://サーバーのLAN-IP:3000/mcp` をStreamable HTTPとして登録し、`Authorization: Bearer <API_TOKEN>` を設定する。MCPは用途とAPI/プレビューの使い方をモデルに伝える案内専用で、実際のアップロード・スライスはAPI、確認はブラウザのプレビューで行う。[MCP接続手順](docs/mcp.md)を参照。
 
 開発用UIは `npm run dev:web`。実ブラウザ検証はAPIサーバー起動後 `npx playwright install --with-deps chromium` と `npm run test:e2e`。ブラウザ試験は印刷APIをモックする。実スライス検証は `npm run test:slice -- model.stl model.step`（モデルと成果物を保存する）。同じDATA_DIRのサーバーを停止するか、検証専用DATA_DIRを指定して実行する。
+
+プレビューのプリンタードロップダウンでA1 mini / P2Sを選ぶと、その機種向けに再スライスする。元の結果は保持する。APIでは`options.printerProfile`に`a1-mini-0.4`（既定）または`p2s-0.4`を指定する。P2S用の印刷は未対応で、成果物をダウンロードして扱う。
 
 ## プレートとAMS Lite
 

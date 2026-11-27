@@ -311,7 +311,8 @@ input[type='range'] {
   letter-spacing: 0.6px;
 }
 .stats span,
-.machine-card > span {
+.machine-card > span,
+.machine-card > label {
   font-size: 11px;
   color: #8398ac;
   display: block;
@@ -642,4 +643,21 @@ input[type='range'] {
 }
 .preview-ids a {
   color: inherit;
+}
+
+.machine-card select {
+  width: 100%;
+  border: 1px solid #3a4d60;
+  border-radius: 5px;
+  background: #162331;
+  color: #e3edf5;
+  padding: 9px;
+  font: inherit;
+  font-size: 14px;
+}
+.machine-card select:disabled {
+  opacity: 0.6;
+}
+.machine-card p {
+  font-size: 12px;
 }

@@ -239,7 +239,7 @@ export function createApp(services?: Services & { ready?: boolean }) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'pi_wedge', version: '0.1.0' },
         instructions:
-          'pi_wedge slices STL/STEP models for a LAN-connected Bambu Lab A1 mini and lets the AI and user inspect the resulting 3D preview together in a browser. Read /openapi.json or /docs for the authenticated API. After a slice succeeds, give the user its /preview/{resultFileId} URL. This MCP server only explains the workflow; it does not slice, upload, or print models.',
+          'pi_wedge slices STL/STEP models for a Bambu Lab A1 mini or P2S and lets the AI and user inspect the resulting 3D preview together in a browser. Read /openapi.json or /docs for the authenticated API. After a slice succeeds, give the user its /preview/{resultFileId} URL. This MCP server only explains the workflow; it does not slice, upload, or print models.',
       });
     }
     if (method === 'notifications/initialized' || method === 'notifications/cancelled')
@@ -263,7 +263,7 @@ export function createApp(services?: Services & { ready?: boolean }) {
         content: [
           {
             type: 'text',
-            text: 'pi_wedge is a LAN service for slicing STL/STEP models for a Bambu Lab A1 mini and reviewing the result in a browser. Read /docs or /openapi.json for the API. Use authenticated POST /api/files and POST /api/slices APIs, then poll GET /api/slices/{jobId} until succeeded. Share /preview/{resultFileId} with the user so you can review the 3D result together. Resolve these paths against the configured pi_wedge server URL. This tool only provides guidance; it does not access files, slice, or print. Printing requires a separate explicit action.',
+            text: 'pi_wedge is a LAN service for slicing STL/STEP models for a Bambu Lab A1 mini or P2S and reviewing the result in a browser. Read /docs or /openapi.json for the API. Use authenticated POST /api/files and POST /api/slices APIs, then poll GET /api/slices/{jobId} until succeeded. Share /preview/{resultFileId} with the user so you can review the 3D result together. Resolve these paths against the configured pi_wedge server URL. This tool only provides guidance; it does not access files, slice, or print. Printing requires a separate explicit action.',
           },
         ],
       });
@@ -373,7 +373,7 @@ export function createApp(services?: Services & { ready?: boolean }) {
       (c) =>
         c.json(
           {
-            printers: ['a1-mini-0.4'],
+            printers: ['a1-mini-0.4', 'p2s-0.4'],
             filaments: ['generic-pla'],
             defaults: SliceOptionsSchema.parse({}),
           },
@@ -447,7 +447,7 @@ export function createApp(services?: Services & { ready?: boolean }) {
         path: '/api/slices',
         operationId: 'createSliceJob',
         security: secured,
-        summary: 'Queue a non-blocking A1 mini slice',
+        summary: 'Queue a non-blocking A1 mini or P2S slice',
         description:
           'Accept an existing model UUID (JSON), or upload STL/STEP and JSON-encoded options (multipart). Optional parentId is the root preview result UUID: append the new slice as a separate plate to its 3MF plate set; successful append jobs and file metadata include the new plate number as plate (authenticated printing defaults to that saved plate when options.plate is omitted); the plate UUID stays stable and existing preview UUIDs stay valid. A child preview UUID returns 400 parent_slice_required with error.parentId set to the root preview UUID. Root must be ready and server-generated. Jobs append serially to the latest successful container; failed jobs leave it unchanged. Optional name is a 1–80 character display label saved with the job and result; older or unnamed slices show the model filename. queued → running → succeeded/failed. Poll GET /api/slices/{jobId}; only succeeded has resultFileId. Result bytes are saved to storage, never returned here. No upload to printer and no physical action.',
         request: {

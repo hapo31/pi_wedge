@@ -32,8 +32,7 @@ export function PreviewPlaceholder({ error }: { error?: unknown }) {
         </div>
         <div className="machine-card">
           <span>プリンター</span>
-          <strong>Bambu Lab A1 mini</strong>
-          <small>0.4 mm ノズル · 180 mm プレート</small>
+          <strong>—</strong>
         </div>
         <div className="print-panel">
           <button className="print-button" disabled>

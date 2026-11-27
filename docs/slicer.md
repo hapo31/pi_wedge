@@ -17,18 +17,18 @@ Orcaへ渡すプロファイルとスライス処理は変更しない。3MF内�
 
 ## デフォルトプロファイル
 
-a1-mini-0.4 + generic-pla、0.20mm/15%/support=false、Textured PEI。`npm run profiles:prepare` は固定v2.4.2のBBL公式JSONから継承を再帰解決して管理者ローカルprofiles/generatedに保存。生成物はGit外、出所とhashをmanifest保存。完全な継承解決が必要で、子JSONだけを--load-settingsへ渡さない。導入時のみネット接続、運用中はローカル。未準備ならジョブは明確にfailed（偽のスライスで成功させない）。PLA/ノズル/プレートは実機と一致させる。代替はOrca GUIから完全なpresetを書き出して配置する。
+`printerProfile`で`a1-mini-0.4`（180×180×180mm、既定）と`p2s-0.4`（256×256×256mm、255mmモデルを含む）を選択する。いずれも0.4mmノズル + generic-pla、0.20mm/15%/support=false、Textured PEI。`npm run profiles:prepare` は固定v2.4.2のBBL公式JSONから継承を再帰解決して管理者ローカルprofiles/generatedに保存。A1 miniはルート、P2Sは`p2s-0.4/`サブディレクトリへそれぞれ機械・工程・材料JSONを保存する。P2Sは[固定v2.4.2の専用プロファイル](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.4.2/resources/profiles/BBL/machine/Bambu%20Lab%20P2S%200.4%20nozzle.json)を使用し、A1 miniのG-codeを拡大流用しない。生成物はGit外、出所とhashをmanifest保存。完全な継承解決が必要で、子JSONだけを--load-settingsへ渡さない。導入時のみネット接続、運用中はローカル。未準備ならジョブは明確にfailed（偽のスライスで成功させない）。PLA/ノズル/プレートは実機と一致させる。代替はOrca GUIから完全なpresetを書き出して配置する。
 
 ## STEP変換
 
-FreeCADのPythonモジュール（Open CASCADE）を独立ModelConverterで使用。[MeshPart API](https://github.com/FreeCAD/FreeCAD/blob/main/src/Mod/MeshPart/App/AppMeshPartPy.cpp)のmeshFromShape、LinearDeflection=0.1mm/AngularDeflection=0.5radを既定、APIで範囲制限して指定。FreeCADのSTEP importerで単位をmmへ正規化し、複数ソリッドの配置を保持したcompoundをメッシュ化。invalid/null/solidsなし、造形範囲を超える寸法、過多triangleを失敗にする。STL自体の単位はmmと明示。BREP→メッシュ変換は回復不能エラーをジョブへ保存。
+FreeCADのPythonモジュール（Open CASCADE）を独立ModelConverterで使用。[MeshPart API](https://github.com/FreeCAD/FreeCAD/blob/main/src/Mod/MeshPart/App/AppMeshPartPy.cpp)のmeshFromShape、LinearDeflection=0.1mm/AngularDeflection=0.5radを既定、APIで範囲制限して指定。FreeCADのSTEP importerで単位をmmへ正規化し、複数ソリッドの配置を保持したcompoundをメッシュ化。invalid/null/solidsなし、選択機種の造形範囲（A1 mini: 180mm、P2S: 256mm）を超える寸法、過多triangleを失敗にする。STL自体の単位はmmと明示。BREP→メッシュ変換は回復不能エラーをジョブへ保存。
 
 ## 実環境での試験
 
 1. Pi OS/Orca/FreeCAD版、glibc、RAMを記録、AppRun --help（必要時Xvfb）を確認。
 2. プロファイル準備、20mm cube STLをAPIへ投入、queued→running→succeeded、ZIP内plate_1.gcode、統計を確認。
 3. mm STEP/inch STEP/2-solid STEPでSTL寸法20mm、配置保持、shapeエラーを確認。
-4. G-codeをOrca/Bambu Studioで再読込しA1 mini/0.4/PLA/180mmプレートを確認。180mm超モデルが拒否されることを確認。
+4. G-codeをOrca/Bambu Studioで再読込しA1 mini/0.4/PLA/180mmプレートを確認。A1 miniで180mm超、P2Sで256mm超のモデルが拒否され、P2Sで255mmモデルがスライスできることを確認。`npm run test:slice -- --printer=p2s-0.4 MODEL`でP2Sを指定できる（印刷しない）。
 5. 最大サイズでRSS/所要時間、タイムアウト後プロセス消失、一時領域清掃を確認。実機印刷はprinter.mdの別手順。
    期待結果を満たすまで実スライス検証済みと表示しない。
 
@@ -88,7 +88,7 @@ tmpfsはRAMと、設定されていればswapを使う。Pi 8GBではツール�
 
 `Slicer.slice`は任意の内部`ParentPlateInput`（ジョブ領域の親3MFパスと次の枚番号）を受け取れる。新しいSTL/変換済みSTEPを通常通り1枚だけOrcaでスライスした後、Orcaアダプター内から固定の`scripts/append-plate.py`を実行して結合する。Python標準ライブラリのみを使用し、native/dockerとも既存のCommandRunnerのタイムアウト・上限ログ・秘密を除いた環境を使う。Dockerでは固定スクリプトを読取専用でマウントする。
 
-結合は[Orca v2.4.2の3MF実装](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.4.2/src/libslic3r/Format/bbs_3mf.cpp)と[プレート座標実装](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.4.2/src/slic3r/GUI/PartPlate.cpp)に合わせ、既存G-code/md5は変更しない。モデルのオブジェクトIDと外部モデルパスを重複なく付け替え、model_settings/slice_info/filament_sequence/relationshipsを更新する。A1 miniの180mmベッド・1.2倍間隔・平方根切上げの列数でモデル配置を更新する。印刷用G-codeの座標は変えない。既存設定は保持し、新規枚は今回のスライス設定で生成済みのG-codeを使う。
+結合は[Orca v2.4.2の3MF実装](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.4.2/src/libslic3r/Format/bbs_3mf.cpp)と[プレート座標実装](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.4.2/src/slic3r/GUI/PartPlate.cpp)に合わせ、既存G-code/md5は変更しない。モデルのオブジェクトIDと外部モデルパスを重複なく付け替え、model_settings/slice_info/filament_sequence/relationshipsを更新する。選択機種のベッド寸法（180mm / 256mm）・1.2倍間隔・平方根切上げの列数でモデル配置を更新する。印刷用G-codeの座標は変えない。異なる機種のプレート結合は409で拒否する。既存設定は保持し、新規枚は今回のスライス設定で生成済みのG-codeを使う。
 
 Bambu Studio/Orcaの共有形状キャッシュは外部モデルのパスを含めず数値IDだけをキーにする。そのため、親を含む全外部`.model`の形状IDをコンテナ全体で一意に振り直し、componentのobjectid/UUID、形状UUID、model_settingsのpart IDとmesh_sharedを同時に更新する。以前の結合処理で作った親も追加時に補正する。形状XMLはストリームで走査し、オブジェクトの開始タグだけを書き換える。頂点・三角形のバイト列は保持し、8MiBを超える形状もメモリへ一括展開しない。
 

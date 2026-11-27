@@ -455,3 +455,34 @@ it.each([false, true])('prepares Bambu settings after slicing (append=%s)', asyn
     dir,
   );
 });
+
+it('uses the P2S bed stride and rejects mixed printer containers', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pi-wedge-p2s-'));
+  dirs.push(dir);
+  const parent = join(dir, 'parent.3mf'),
+    added = join(dir, 'added.3mf'),
+    output = join(dir, 'out.3mf');
+  const entries = containerEntries();
+  entries['Metadata/project_settings.config'] = JSON.stringify({
+    printer_model: 'Bambu Lab P2S',
+    nozzle_diameter: ['0.4'],
+  });
+  await writeFile(parent, pack(entries));
+  await writeFile(added, pack(entries));
+  const runner = new ProcessRunner(10000);
+  await runner.run(
+    '/usr/bin/python3',
+    [resolve('scripts/append-plate.py'), parent, added, output, '1048576'],
+    dir,
+  );
+  expect(await content(output, '3D/3dmodel.model')).toContain('1 0 0 0 1 0 0 0 1 387.2 80 0');
+  expect(await content(output, 'Metadata/plate_1.gcode')).toBe(GCODE);
+  await writeFile(added, container());
+  await expect(
+    runner.run(
+      '/usr/bin/python3',
+      [resolve('scripts/append-plate.py'), parent, added, output, '1048576'],
+      dir,
+    ),
+  ).rejects.toMatchObject({ code: 'command_failed' });
+});

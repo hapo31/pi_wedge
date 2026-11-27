@@ -9,7 +9,8 @@ import {
   useState,
 } from 'react';
 const Viewer = lazy(() => import('./Viewer.js').then((module) => ({ default: module.Viewer })));
-import { getRouteApi, Link, useParams } from '@tanstack/react-router';
+import type { PrinterProfile } from '../../src/domain/printers.js';
+import { getRouteApi, Link, useParams, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, fetchPreview, errorMessage } from './api.js';
 import { previewDataOptions, previewTextOptions, printerStatusOptions } from './query-options.js';
@@ -27,6 +28,11 @@ function duration(seconds: number | null) {
 }
 const previewRoute = getRouteApi('/preview/$plateId');
 export function PreviewScreen() {
+  const navigate = useNavigate();
+  const [reslicing, setReslicing] = useState(false);
+  const [sliceError, setSliceError] = useState('');
+  const resliceAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => resliceAbort.current?.abort(), []);
   const { plateId: uuid } = previewRoute.useParams();
   const { previewId = '' } = useParams({ strict: false });
   const { updatePreview, setPrintBusy, sidebarHeight, reserveSidebarHeight } = usePreviewLayout();
@@ -48,6 +54,7 @@ export function PreviewScreen() {
   const plates = data?.plates ?? [];
   const selectedPlate = data?.plate ?? 1;
   const plateId = data?.plateId ?? uuid;
+  const printerProfile = data?.printerProfile ?? 'a1-mini-0.4';
   const printerEnabled = data?.printerEnabled === true;
   const textQuery = useQuery({
     ...previewTextOptions(uuid, previewId),
@@ -101,9 +108,9 @@ export function PreviewScreen() {
     setSelectedSlot(saved.useAms ? (saved.amsMapping?.[0] ?? null) : null);
   }, [controller, previewId, uuid]);
   useEffect(() => {
-    setPrintBusy(printState.busy);
+    setPrintBusy(printState.busy || reslicing);
     return () => setPrintBusy(false);
-  }, [printState.busy, setPrintBusy]);
+  }, [printState.busy, reslicing, setPrintBusy]);
   const settingsLocked =
     printState.busy ||
     ['pending', 'unknown'].includes(printState.operation?.state ?? '') ||
@@ -117,6 +124,56 @@ export function PreviewScreen() {
   const settings: BrowserPrintSettings =
     selectedSlot === null ? { useAms: false } : { useAms: true, amsMapping: [selectedSlot] };
   const confirmation = `${printState.operation?.state === 'accepted' ? '前回の造形物と印刷状態を確認してください。\n' : ''}印刷しますか？\n${displayName}${plates.length > 1 ? `\nプレート ${selectedPlate}` : ''}\n供給元: ${selectedSlot === null ? '外部スプール' : `AMS スロット${selectedSlot + 1} · ${selected?.material ?? '材料未取得'} · ${selected?.color ?? '色未取得'}`}\nスライス設定: Generic PLA\nベッドレベリング: 有効\nベッドが空で、材料とプレートが合っていることを確認してください。`;
+  async function reslice(printerProfile: PrinterProfile) {
+    if (reslicing) return;
+    const abort = new AbortController();
+    resliceAbort.current = abort;
+    setReslicing(true);
+    setSliceError('');
+    try {
+      let response = await fetchPreview(`/preview/${uuid}/slices${plateQuery}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ printerProfile }),
+        signal: abort.signal,
+      });
+      let job = (await response.json()) as {
+        id: string;
+        state: string;
+        resultFileId: string | null;
+        error: { code: string; message: string } | null;
+      };
+      while (job.state === 'queued' || job.state === 'running') {
+        await new Promise<void>((resolve) => {
+          const finish = () => {
+            clearTimeout(timer);
+            abort.signal.removeEventListener('abort', finish);
+            resolve();
+          };
+          const timer = setTimeout(finish, 1000);
+          abort.signal.addEventListener('abort', finish, { once: true });
+          if (abort.signal.aborted) finish();
+        });
+        abort.signal.throwIfAborted();
+        response = await fetchPreview(`/preview/${uuid}/slices/${job.id}${plateQuery}`, {
+          signal: abort.signal,
+        });
+        job = (await response.json()) as typeof job;
+      }
+      if (job.state !== 'succeeded' || !job.resultFileId)
+        throw new Error('スライスできませんでした。モデルの寸法とプロファイルを確認してください。');
+      abort.signal.throwIfAborted();
+      await navigate({
+        to: '/preview/$plateId',
+        params: { plateId: job.resultFileId },
+        reloadDocument: true,
+      });
+    } catch (error) {
+      if (!abort.signal.aborted) setSliceError(errorMessage(error));
+    } finally {
+      if (!abort.signal.aborted) setReslicing(false);
+    }
+  }
   async function download() {
     try {
       const response = await fetchPreview(`/preview/${uuid}/download`);
@@ -144,7 +201,12 @@ export function PreviewScreen() {
               </div>
             }
           >
-            <Viewer key={previewId} text={text} onReady={onViewerReady} />
+            <Viewer
+              key={previewId}
+              text={text}
+              printerProfile={printerProfile}
+              onReady={onViewerReady}
+            />
           </Suspense>
         ) : (
           <div className="empty-view">
@@ -205,11 +267,26 @@ export function PreviewScreen() {
           </details>
         )}
         <div className="machine-card">
-          <span>プリンター</span>
-          <strong>Bambu Lab A1 mini</strong>
-          <small>0.4 mm ノズル · 180 mm プレート</small>
+          <label htmlFor="printer-profile">プリンター</label>
+          <select
+            id="printer-profile"
+            value={printerProfile}
+            disabled={!file || reslicing || settingsLocked}
+            onChange={(event) => void reslice(event.target.value as PrinterProfile)}
+          >
+            <option value="a1-mini-0.4">A1 mini · 180 mm</option>
+            <option value="p2s-0.4">P2S · 256 mm</option>
+          </select>
+          {reslicing && <p role="status">スライス中…</p>}
+          {sliceError && (
+            <p className="error" role="alert">
+              {sliceError}
+            </p>
+          )}
+          <small>0.4 mm ノズル · Generic PLA</small>
         </div>
         <div className="print-panel">
+          {printerProfile === 'p2s-0.4' && <p>P2Sの印刷は未対応です。</p>}
           {file && printerEnabled && (
             <AmsSettings
               status={printerStatus}
@@ -224,6 +301,7 @@ export function PreviewScreen() {
           <button
             className="print-button"
             disabled={
+              reslicing ||
               !ready ||
               !printerEnabled ||
               (!validSupply &&

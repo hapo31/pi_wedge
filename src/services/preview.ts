@@ -93,6 +93,7 @@ export class PreviewService {
           state: 'ready' as const,
           ...stats,
         },
+        printerProfile: file.sliceOptions?.printerProfile ?? 'a1-mini-0.4',
         plateId: group.id,
         previewId: selected.id,
         plate: selected.plate,

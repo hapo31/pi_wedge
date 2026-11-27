@@ -73,8 +73,20 @@ export class JobService {
     return group;
   }
   async createWithParent(modelId: string, options: SliceOptions, name?: string, parentId?: string) {
-    if (parentId) await this.validateParent(parentId);
+    if (parentId) {
+      const group = await this.validateParent(parentId);
+      this.assertPrinterProfile(group.fileId, options);
+    }
     return this.enqueue(modelId, options, name, parentId);
+  }
+  private assertPrinterProfile(fileId: string, options: SliceOptions) {
+    const parent = this.files.ready(fileId);
+    if ((parent.sliceOptions?.printerProfile ?? 'a1-mini-0.4') !== options.printerProfile)
+      throw new AppError(
+        'printer_profile_mismatch',
+        'All plates must use the same printer profile',
+        409,
+      );
   }
   create(modelId: string, options: SliceOptions, name?: string): SliceJob {
     return this.enqueue(modelId, options, name);
@@ -149,11 +161,13 @@ export class JobService {
       const path = join(workDir, `model.${f.format}`);
       await this.files.materialize(f.id, path);
       let input: ModelFile = { id: f.id, path, format: f.format as 'stl' | 'step', workDir };
-      if (input.format === 'step') input = await this.converter.convert(input, job.options.mesh);
+      if (input.format === 'step')
+        input = await this.converter.convert(input, job.options.mesh, job.options.printerProfile);
       let parent: ParentPlateInput | undefined;
       let parentFileId: string | undefined;
       if (job.parentId) {
         const group = await this.validateParent(job.parentId);
+        this.assertPrinterProfile(group.fileId, job.options);
         parentFileId = group.fileId;
         const path = join(workDir, 'parent.gcode.3mf');
         await this.files.materialize(group.fileId, path);

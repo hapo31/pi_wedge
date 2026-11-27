@@ -15,8 +15,8 @@ shape.read(config['input'])
 if shape.isNull() or not shape.isValid() or not shape.Solids:
     raise ValueError('STEP contains no valid closed solid')
 bounds = shape.BoundBox
-if any(v <= 0 or v > 180 for v in (bounds.XLength, bounds.YLength, bounds.ZLength)):
-    raise ValueError('STEP dimensions exceed A1 mini build volume (mm)')
+if any(v <= 0 or v > config['buildSize'] for v in (bounds.XLength, bounds.YLength, bounds.ZLength)):
+    raise ValueError('STEP dimensions exceed selected build volume (mm)')
 mesh = MeshPart.meshFromShape(
     Shape=shape,
     LinearDeflection=config['linearDeflection'],

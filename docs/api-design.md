@@ -33,6 +33,12 @@ OpenAPI 3.1 `/openapi.json` が機械可読の正本。Swagger `/docs` はロー
 
 ブラウザ用 `/history`・`/history/data`・`/preview/*` は信頼するLAN内でトークン入力なし。履歴はreadyのスライス結果UUID、表示名、作成日時、形式、推定時間、フィラメント量に加え、割当済みのプレートUUID・プレビューUUID・枚数を新しい順に24件ずつ返す。任意の`q`は表示名と元モデルのファイル名を検索する。`cursor`には同じ検索条件で取得した前ページ最後の結果UUIDを指定する。詳細は[複数プレートのプレビュー](#複数プレートのプレビュー)を参照。モデル本体、スライス設定、API_TOKEN、プリンター情報は履歴に出さない。プレビューは指定UUIDのreadyスライス結果と限定されたプリンター/AMS状態だけを公開する。印刷はOriginが要求URLのoriginと一致することを検証し、Originなし/不一致は403。本文は空、またはContent-Type application/jsonの`{useAms, amsMapping?}`のみ。未知キー・不正な形式は400、1KiB超は413。ブラウザが自動送信するOriginとクライアント側で保持するIdempotency-Keyを使用する。CORSを許可せず、AI用API_TOKENをUI・URLへ渡さない。
 
+`SliceOptions.printerProfile`は`a1-mini-0.4`（既定、180mm）または`p2s-0.4`（256mm、255mmモデル対応）。`GET /api/profiles`は両方を返す。全プレートは同一機種を使用し、不一致の追加は409 `printer_profile_mismatch`。現在のLAN印刷はA1 mini向けで、P2S成果物のupload/printは同じ409で副作用前に拒否する。
+
+ブラウザの`GET /preview/{uuid}/data`には限定した`printerProfile`だけを追加し、工程設定は公開しない。既存成果物はA1 miniとして表示する。P2Sでは`printerEnabled: false`。
+
+`POST /preview/{uuid}/slices?previewId=...`は同一Origin・Content-Type application/json・1KiB以内の厳密な`{"printerProfile":"p2s-0.4"}`を受け付ける。Originなし/不一致は403。保存済み元モデルと設定を再利用し、機種だけを変更した独立ジョブを202で返す。任意モデルID、CLI引数、他の設定は受け付けない。通常の単一スライスキューと上限を適用する。`GET /preview/{uuid}/slices/{jobId}?previewId=...`で同じ元モデルのジョブの`id/state/resultFileId/error`だけを取得する。別モデルは404、キュー上限は409、再利用できる元モデル/設定なしは409。元のプレート集合を変更せず、印刷・転送は行わない。画面から離れても受け付け済みジョブは続行する。
+
 `POST /api/slices` の任意の `name` はJSON・multipartの両方で受け付ける。前後空白を除いた1～80文字で、制御文字は拒否する。ジョブと完成した成果物に保存し、履歴・プレビューに表示する。省略時や既存データは元モデルのファイル名を表示する。名前の指定は印刷・スライス設定を変更しない。
 
 STLは三角形100万個以下とし、座標は有限値を要求する。ASCII STLの各座標トークンは最大1024バイト。アップロード時の検証は約64 KiBごとにイベントループへ制御を戻し、全頂点のマッチ配列を保持しない。不正な入力は400を返す。

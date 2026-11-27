@@ -4,14 +4,17 @@ import { readConfig } from '../src/config.js';
 import { bootstrap } from '../src/bootstrap.js';
 import { SliceOptionsSchema } from '../src/domain/schemas.js';
 const append = process.argv.includes('--append');
-const paths = process.argv.slice(2).filter((arg) => arg !== '--append');
+const profileArg = process.argv.find((arg) => arg.startsWith('--printer='));
+const printerProfile = profileArg?.slice('--printer='.length) ?? 'a1-mini-0.4';
+const paths = process.argv.slice(2).filter((arg) => arg !== '--append' && arg !== profileArg);
+const options = SliceOptionsSchema.parse({ printerProfile });
 if (!paths.length) throw new Error('Provide STL/STEP model paths');
 const services = await bootstrap(readConfig());
 try {
   if (!services.ready) throw new Error('Dependencies not ready');
   for (const path of paths) {
     const file = await services.files.upload(new File([await readFile(path)], basename(path)));
-    const job = services.jobs.create(file.id, SliceOptionsSchema.parse({}));
+    const job = services.jobs.create(file.id, options);
     await services.jobs.idle();
     const result = services.jobs.get(job.id);
     console.info(JSON.stringify(result));
@@ -25,7 +28,7 @@ try {
       for (let number = 2; number <= 3; number++) {
         const child = await services.jobs.createWithParent(
           file.id,
-          SliceOptionsSchema.parse({ layerHeight: number === 2 ? 0.16 : 0.2 }),
+          SliceOptionsSchema.parse({ printerProfile, layerHeight: number === 2 ? 0.16 : 0.2 }),
           `追加 ${number}`,
           metadata.id,
         );

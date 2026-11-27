@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { Client as FtpClient } from 'basic-ftp';
@@ -64,69 +64,87 @@ describe('external command runner', () => {
   });
 });
 describe('Orca and FreeCAD boundaries (fake runner, no hardware claim)', () => {
-  it('uses flattened profile files, bounded options and verifies the real container structure', async () => {
-    const dir = await temp();
-    await writeFile(
-      join(dir, 'machine.json'),
-      JSON.stringify({ printer_model: 'Bambu Lab A1 mini', nozzle_diameter: ['0.4'] }),
-    );
-    await writeFile(join(dir, 'process.json'), '{}');
-    await writeFile(join(dir, 'filament.json'), '{}');
-    const runner = {
-      run: vi.fn(async (command: string, args: string[], cwd: string) => {
-        if (command !== '/trusted/orca') return new ProcessRunner(10000).run(command, args, cwd);
-        const path = join(cwd, args[args.indexOf('--export-3mf') + 1]!);
-        await writeFile(
-          path,
-          storedEntries([
-            ['Metadata/plate_1.gcode', Buffer.from(GCODE)],
-            ['Metadata/project_settings.config', Buffer.from('{}')],
-          ]),
-        );
-        return { stdout: '', stderr: '' };
-      }),
-    };
-    const config = readConfig({
-      API_TOKEN: TOKEN,
-      STORAGE_BACKEND: 'local',
-      PROFILE_DIR: dir,
-      ORCA_BIN: '/trusted/orca',
-    });
-    const result = await new OrcaSlicerAdapter(runner, config).slice(
-      { id: randomUUID(), path: join(dir, 'model.stl'), format: 'stl', workDir: dir },
-      (await import('../src/domain/schemas.js')).SliceOptionsSchema.parse({ infillDensity: 25 }),
-    );
-    expect(result.estimatedSeconds).toBe(62);
-    expect(result.format).toBe('gcode.3mf');
-    expect(runner.run).toHaveBeenCalledWith(
-      '/trusted/orca',
-      expect.arrayContaining(['--slice', '1', '--load-settings', '--load-filaments']),
-      dir,
-    );
-  });
-  it('keeps STEP meshing options and module configuration out of shell expansion', async () => {
-    const dir = await temp(),
-      runner = {
-        run: vi.fn(async () => {
-          await writeFile(join(dir, 'converted.stl'), 'mesh');
+  it.each(['a1-mini-0.4', 'p2s-0.4'] as const)(
+    'uses flattened %s profiles and verifies the container',
+    async (printerProfile) => {
+      const root = await temp();
+      const dir = printerProfile === 'a1-mini-0.4' ? root : join(root, printerProfile);
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, 'machine.json'),
+        JSON.stringify({
+          printer_model: printerProfile === 'a1-mini-0.4' ? 'Bambu Lab A1 mini' : 'Bambu Lab P2S',
+          nozzle_diameter: ['0.4'],
+        }),
+      );
+      await writeFile(join(dir, 'process.json'), '{}');
+      await writeFile(join(dir, 'filament.json'), '{}');
+      const runner = {
+        run: vi.fn(async (command: string, args: string[], cwd: string) => {
+          if (command !== '/trusted/orca') return new ProcessRunner(10000).run(command, args, cwd);
+          const path = join(cwd, args[args.indexOf('--export-3mf') + 1]!);
+          await writeFile(
+            path,
+            storedEntries([
+              ['Metadata/plate_1.gcode', Buffer.from(GCODE)],
+              ['Metadata/project_settings.config', Buffer.from('{}')],
+            ]),
+          );
           return { stdout: '', stderr: '' };
         }),
       };
-    const converter = new FreeCadConverter(
-      runner,
-      '/usr/bin/python3',
-      '/usr/lib/freecad/lib',
-      1000,
-    );
-    const result = await converter.convert(
-      { id: randomUUID(), path: join(dir, 'input.step'), workDir: dir, format: 'step' },
-      { linearDeflection: 0.2, angularDeflection: 0.5 },
-    );
-    expect(result.format).toBe('stl');
-    expect(runner.run).toHaveBeenCalledWith('/usr/bin/python3', expect.any(Array), dir, {
-      PI_WEDGE_CONVERSION_CONFIG: join(dir, 'conversion.json'),
-    });
-  });
+      const config = readConfig({
+        API_TOKEN: TOKEN,
+        STORAGE_BACKEND: 'local',
+        PROFILE_DIR: root,
+        ORCA_BIN: '/trusted/orca',
+      });
+      const result = await new OrcaSlicerAdapter(runner, config).slice(
+        { id: randomUUID(), path: join(dir, 'model.stl'), format: 'stl', workDir: dir },
+        (await import('../src/domain/schemas.js')).SliceOptionsSchema.parse({
+          printerProfile,
+          infillDensity: 25,
+        }),
+      );
+      expect(result.estimatedSeconds).toBe(62);
+      expect(result.format).toBe('gcode.3mf');
+      expect(runner.run).toHaveBeenCalledWith(
+        '/trusted/orca',
+        expect.arrayContaining(['--slice', '1', '--load-settings', '--load-filaments']),
+        dir,
+      );
+    },
+  );
+  it.each(['a1-mini-0.4', 'p2s-0.4'] as const)(
+    'passes the %s STEP size limit without shell expansion',
+    async (printerProfile) => {
+      const dir = await temp(),
+        runner = {
+          run: vi.fn(async () => {
+            await writeFile(join(dir, 'converted.stl'), 'mesh');
+            return { stdout: '', stderr: '' };
+          }),
+        };
+      const converter = new FreeCadConverter(
+        runner,
+        '/usr/bin/python3',
+        '/usr/lib/freecad/lib',
+        1000,
+      );
+      const result = await converter.convert(
+        { id: randomUUID(), path: join(dir, 'input.step'), workDir: dir, format: 'step' },
+        { linearDeflection: 0.2, angularDeflection: 0.5 },
+        printerProfile,
+      );
+      expect(JSON.parse(await readFile(join(dir, 'conversion.json'), 'utf8')).buildSize).toBe(
+        printerProfile === 'a1-mini-0.4' ? 180 : 256,
+      );
+      expect(result.format).toBe('stl');
+      expect(runner.run).toHaveBeenCalledWith('/usr/bin/python3', expect.any(Array), dir, {
+        PI_WEDGE_CONVERSION_CONFIG: join(dir, 'conversion.json'),
+      });
+    },
+  );
 });
 class MockMqtt extends EventEmitter {
   published: Array<Record<string, unknown>> = [];
