@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { PRINTER_PROFILES } from '../../src/domain/printers.js';
 import type { PrinterProfile } from '../../src/domain/printers.js';
-import { init } from 'gcode-preview';
+import { ToolpathPreview } from './ToolpathPreview.js';
 import { fitToolpath, parseToolpath, renderToolpath } from './toolpath.js';
 import type { WebGLPreview } from 'gcode-preview';
 import type { LineSegments, Material, LineBasicMaterial } from 'three';
@@ -46,7 +46,7 @@ export function Viewer({
     const element = canvas.current;
     if (!element) return;
     const abort = new AbortController();
-    let instance: WebGLPreview | null = null;
+    let instance: ToolpathPreview | null = null;
     let observer: ResizeObserver | undefined;
     let disposeToolpath: (() => void) | undefined;
     let rendered = false;
@@ -58,7 +58,7 @@ export function Viewer({
     setHeights([]);
     void (async () => {
       try {
-        instance = init({
+        instance = new ToolpathPreview({
           canvas: element,
           buildVolume: { x: machine.size, y: machine.size, z: machine.size },
           backgroundColor: '#101a25',
@@ -97,6 +97,7 @@ export function Viewer({
         setVisibility(instance, layers.length, false, false);
         fitToolpath(instance);
         rendered = true;
+        instance.startRendering();
         setProgress(100);
         setLoading(false);
         onReady(true);

@@ -5,6 +5,28 @@ test('renders all layers above 250,000 lines, including a layer above 20,000 com
   page,
 }, testInfo) => {
   test.setTimeout(120000);
+  await page.addInitScript(() => {
+    const counters = { parsing: 0, total: 0 };
+    Object.assign(window, { previewDraws: counters });
+    const record = (gl: WebGL2RenderingContext) => {
+      if (!(gl.canvas instanceof HTMLCanvasElement)) return;
+      if (gl.canvas.getAttribute('aria-label') !== 'G-codeプレビュー') return;
+      counters.total++;
+      const message = document.querySelector('.viewport-message[role="status"]')?.textContent;
+      const progress = Number(message?.match(/(\d+)%/)?.[1]);
+      if (progress > 0 && progress < 70) counters.parsing++;
+    };
+    const drawArrays = WebGL2RenderingContext.prototype.drawArrays;
+    WebGL2RenderingContext.prototype.drawArrays = function (...args) {
+      record(this);
+      return drawArrays.apply(this, args);
+    };
+    const drawElements = WebGL2RenderingContext.prototype.drawElements;
+    WebGL2RenderingContext.prototype.drawElements = function (...args) {
+      record(this);
+      return drawElements.apply(this, args);
+    };
+  });
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const parts = ['G21\nG90\nM83\n'];
@@ -44,6 +66,18 @@ test('renders all layers above 250,000 lines, including a layer above 20,000 com
   await expect(slider).toHaveValue('12');
   await expect(page.locator('.layer-heading')).toContainText('2.40 mm');
   await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as Window & { previewDraws?: { total: number } }).previewDraws?.total ?? 0,
+      ),
+    )
+    .toBeGreaterThan(0);
+  expect(
+    await page.evaluate(
+      () => (window as Window & { previewDraws?: { parsing: number } }).previewDraws?.parsing ?? 0,
+    ),
+  ).toBe(0);
   await page.getByLabel('このレイヤーのみ').check();
   await slider.fill('1');
   await expect(page.locator('.layer-heading')).toContainText('0.20 mm');

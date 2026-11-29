@@ -94,7 +94,7 @@ export function registerPreviewRoutes(
       security: [],
       summary: 'Load a LAN preview without token entry',
       description:
-        'Public on the trusted LAN. Returns ready slice metadata, chosen display name or original model filename, and printer availability for this UUID only. Does not expose the model body or API token. No physical printer action.',
+        'Public on the trusted LAN. Returns ready slice metadata, chosen display name or original model filename, and printer availability for this UUID only. Reuses saved statistics when they describe the selected server-generated plate, including null statistics; otherwise inspects the selected G-code within the preview size limit. Initial UUID assignment may read the archive directory. Metadata success does not guarantee that the G-code body is available or within the preview limit; body requests still read and validate it. Does not expose the model body or API token. No physical printer action.',
       request: { params, query: PreviewSelectionQuery },
       responses: {
         200: {

@@ -72,37 +72,45 @@ export class PreviewService {
   async details(id: string, previewId?: string) {
     const { group, selected, previews } = await this.selection(id, previewId);
     const file = this.file(selected.fileId);
-    return this.withFile(file.id, async (path) => {
-      let stats = {
-        estimatedSeconds: null as number | null,
-        filamentGrams: null as number | null,
-        filamentMillimeters: null as number | null,
-      };
-      try {
-        stats = await inspectGcode(
-          await openGcode(path, file.format, this.maxBytes, selected.sourcePlate),
-        );
-      } catch (error) {
-        if (!(error instanceof AppError && error.code === 'too_large')) throw error;
-      }
-      return {
-        file: {
-          id: file.id,
-          name: file.name,
-          format: file.format,
-          state: 'ready' as const,
-          ...stats,
-        },
-        printerProfile: file.sliceOptions?.printerProfile ?? 'a1-mini-0.4',
-        plateId: group.id,
-        previewId: selected.id,
-        plate: selected.plate,
-        plates: previews.map(({ id, plate }) => ({ id, plate })),
-        displayName:
-          file.displayName ??
-          (file.sourceModelId ? this.files.metadata(file.sourceModelId).name : file.name),
-      };
-    });
+    const stats =
+      file.sourceModelId && file.sliceOptions && selected.sourcePlate === (file.plate ?? 1)
+        ? {
+            // The slicer validated this plate before its immutable result became ready.
+            estimatedSeconds: file.estimatedSeconds,
+            filamentGrams: file.filamentGrams,
+            filamentMillimeters: file.filamentMillimeters,
+          }
+        : await this.withFile(file.id, async (path) => {
+            try {
+              return await inspectGcode(
+                await openGcode(path, file.format, this.maxBytes, selected.sourcePlate),
+              );
+            } catch (error) {
+              if (!(error instanceof AppError && error.code === 'too_large')) throw error;
+              return {
+                estimatedSeconds: null,
+                filamentGrams: null,
+                filamentMillimeters: null,
+              };
+            }
+          });
+    return {
+      file: {
+        id: file.id,
+        name: file.name,
+        format: file.format,
+        state: 'ready' as const,
+        ...stats,
+      },
+      printerProfile: file.sliceOptions?.printerProfile ?? 'a1-mini-0.4',
+      plateId: group.id,
+      previewId: selected.id,
+      plate: selected.plate,
+      plates: previews.map(({ id, plate }) => ({ id, plate })),
+      displayName:
+        file.displayName ??
+        (file.sourceModelId ? this.files.metadata(file.sourceModelId).name : file.name),
+    };
   }
   async selectedText(id: string, previewId?: string) {
     const { selected } = await this.selection(id, previewId);

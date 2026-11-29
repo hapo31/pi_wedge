@@ -8,6 +8,7 @@ import { Repository } from '../src/adapters/repository.js';
 import { listPlates } from '../src/adapters/gcode.js';
 import { PreviewService } from '../src/services/preview.js';
 import * as thumbnails from '../src/services/thumbnail.js';
+import { SliceOptionsSchema } from '../src/domain/schemas.js';
 const contexts: Awaited<ReturnType<typeof setup>>[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -34,6 +35,32 @@ async function context() {
   return { c, id, second };
 }
 describe('persistent multi-plate previews', () => {
+  it('reuses generated statistics only for their source plate in a combined container', async () => {
+    const { c, id } = await context();
+    c.repository.save('file', {
+      ...c.files.ready(id),
+      sliceOptions: SliceOptionsSchema.parse({}),
+      plate: 3,
+      estimatedSeconds: 300,
+      filamentGrams: 4.5,
+      filamentMillimeters: 900,
+    });
+    const service = new PreviewService(c.files, c.dir, 32 * 1048576);
+    const { group, previews } = await service.selection(id);
+    const materialize = vi.spyOn(c.files, 'materialize');
+    expect(await service.details(group.id, id)).toMatchObject({
+      plate: 1,
+      file: { estimatedSeconds: 62, filamentGrams: 1.2, filamentMillimeters: 340 },
+    });
+    expect(materialize).toHaveBeenCalledOnce();
+    materialize.mockClear();
+    expect(await service.details(group.id, previews[1]!.id)).toMatchObject({
+      plate: 3,
+      file: { estimatedSeconds: 300, filamentGrams: 4.5, filamentMillimeters: 900 },
+    });
+    expect(materialize).not.toHaveBeenCalled();
+  });
+
   it('holds the processing budget through thumbnail generation and releases it after cancellation', async () => {
     const { c, id } = await context();
     const service = new PreviewService(c.files, c.dir, 32 * 1048576);
