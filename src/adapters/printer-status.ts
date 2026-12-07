@@ -10,6 +10,11 @@ function integer(value: unknown): number | null {
   const n = Number(value);
   return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
+function amsBits(value: unknown) {
+  if (typeof value !== 'string') return integer(value);
+  if (!/^[0-9a-f]{1,16}$/i.test(value)) return null;
+  return Number(BigInt('0x' + value) & 0xffffn);
+}
 function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, 40) : null;
 }
@@ -18,8 +23,8 @@ export function parsePrinterStatus(print: Record<string, unknown>, unitCount = 1
   const ams = object(print.ams),
     units = Array.isArray(ams.ams) ? ams.ams.map(object) : [];
   const standard = units.filter((u) => (integer(u.id) ?? unitCount) < unitCount);
-  const exists = integer(ams.ams_exist_bits),
-    occupied = integer(ams.tray_exist_bits),
+  const exists = amsBits(ams.ams_exist_bits),
+    occupied = amsBits(ams.tray_exist_bits),
     mask = (1 << unitCount) - 1;
   const connected = exists !== null ? (exists & mask) !== 0 : standard.length ? true : null;
   const now = integer(ams.tray_now),

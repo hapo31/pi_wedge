@@ -13,12 +13,17 @@ const report = {
   gcode_state: 'IDLE',
   ams: {
     ams_exist_bits: '2',
-    tray_exist_bits: '32',
+    tray_exist_bits: '20',
     ams: [
       { id: '1', tray: [{ id: '1', tray_type: 'PLA', tray_color: '112233FF', tray_uuid: 'rfid' }] },
     ],
   },
 };
+
+it('reads the hexadecimal AMS occupancy mask reported by a P2S', () => {
+  const status = parsePrinterStatus({ ams: { ams_exist_bits: '1', tray_exist_bits: 'f' } }, 4);
+  expect(status.slots.map(({ present }) => present)).toEqual([true, true, true, true]);
+});
 
 it('exposes compatible destinations, reads the selected printer and persists a single Studio dispatch', async () => {
   const c = await setup();
