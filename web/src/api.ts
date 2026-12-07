@@ -1,3 +1,5 @@
+import type { PrintTarget } from '../../src/domain/schemas.js';
+
 export type Metadata = {
   id: string;
   name: string;
@@ -16,6 +18,7 @@ export type PreviewData = {
   file: Metadata;
   displayName: string;
   printerEnabled: boolean;
+  printTargets?: PrintTarget[];
   printerProfile?: 'a1-mini-0.4' | 'p2s-0.4';
   plate: number;
   plateId: string;
@@ -105,7 +108,16 @@ export function errorMessage(error: unknown) {
       case 'ams_material_mismatch':
         return 'AMSの材料がスライスのPLA設定と一致しません。';
       case 'printer_disabled':
+      case 'printer_not_configured':
         return 'プリンターが未設定です。';
+      case 'printer_profile_mismatch':
+        return '印刷先の機種がスライス設定と一致しません。';
+      case 'studio_supply_unsupported':
+        return '選択した供給元はStudioの印刷設定に登録されていません。';
+      case 'studio_preparation_failed':
+        return 'Studioの印刷画面を確認できません。サーバーのStudioを確認してください。';
+      case 'invalid_studio_artifact':
+        return 'Studio用の印刷ファイルを作成できませんでした。';
       case 'printer_busy':
         return 'プリンターは使用中です。';
       case 'printer_rejected':
@@ -183,4 +195,5 @@ export async function readLimitedText(
 }
 
 export type { PrinterStatus } from '../../src/domain/schemas.js';
-export type BrowserPrintSettings = { useAms: boolean; amsMapping?: number[] };
+export type { PrintTarget };
+export type BrowserPrintSettings = { printerId?: string; useAms: boolean; amsMapping?: number[] };

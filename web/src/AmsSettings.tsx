@@ -1,10 +1,16 @@
 import type { PrinterStatus } from './api.js';
+export function slotLabel(slot: number, lite: boolean) {
+  return lite ? `スロット ${slot + 1}` : `${'ABCD'[Math.floor(slot / 4)]}${(slot % 4) + 1}`;
+}
 export function AmsSettings({
   status,
   loading,
   error,
   selected,
   disabled,
+  lite,
+  supportedSlots,
+  externalSpool,
   onSelect,
   onRefresh,
 }: {
@@ -13,18 +19,29 @@ export function AmsSettings({
   error: string;
   selected: number | null;
   disabled: boolean;
+  lite: boolean;
+  supportedSlots: number[];
+  externalSpool: boolean;
   onSelect: (slot: number | null) => void;
   onRefresh: () => void;
 }) {
   const available =
     status?.slots.filter(
-      (s) => s.present === true && (!s.material || s.material.toUpperCase() === 'PLA'),
+      (s) =>
+        supportedSlots.includes(s.slot) &&
+        s.present === true &&
+        s.material?.toUpperCase() === 'PLA',
     ) ?? [];
   return (
     <section className="ams-panel" aria-label="AMS設定">
       <div className="ams-heading">
         <strong>フィラメント供給</strong>
-        <button type="button" className="secondary" onClick={onRefresh} disabled={loading}>
+        <button
+          type="button"
+          className="secondary"
+          onClick={onRefresh}
+          disabled={loading || disabled}
+        >
           {loading ? '取得中…' : '更新'}
         </button>
       </div>
@@ -37,7 +54,7 @@ export function AmsSettings({
           {!status
             ? '状態未取得'
             : status.amsConnected === true
-              ? 'AMS Lite 接続済み'
+              ? `${lite ? 'AMS Lite' : 'AMS'} 接続済み`
               : status.amsConnected === false
                 ? 'AMS未接続'
                 : 'AMS接続状態不明'}
@@ -60,7 +77,7 @@ export function AmsSettings({
           {status.externalSpoolActive === true
             ? '外部スプール'
             : status.currentSlot !== null
-              ? `AMS スロット${status.currentSlot + 1}`
+              ? `AMS ${slotLabel(status.currentSlot, lite)}`
               : '供給元未取得'}
         </p>
       )}
@@ -69,9 +86,9 @@ export function AmsSettings({
           <input
             type="radio"
             name="supply"
-            checked={selected === null}
+            checked={externalSpool && selected === null}
             onChange={() => onSelect(null)}
-            disabled={disabled}
+            disabled={disabled || !externalSpool}
           />
           外部スプール
         </label>
@@ -83,7 +100,7 @@ export function AmsSettings({
             onChange={() => onSelect(available[0]?.slot ?? null)}
             disabled={disabled || !available.length}
           />
-          AMS Lite
+          {lite ? 'AMS Lite' : 'AMS'}
         </label>
       </div>
       {status?.amsConnected === true && (
@@ -93,17 +110,13 @@ export function AmsSettings({
               type="button"
               className={`ams-slot ${selected === s.slot ? 'selected' : ''}`}
               key={s.slot}
-              aria-label={`AMS スロット${s.slot + 1}`}
+              aria-label={`AMS ${slotLabel(s.slot, lite)}`}
               aria-pressed={selected === s.slot}
-              disabled={
-                disabled ||
-                s.present !== true ||
-                Boolean(s.material && s.material.toUpperCase() !== 'PLA')
-              }
+              disabled={disabled || !available.some((tray) => tray.slot === s.slot)}
               onClick={() => onSelect(s.slot)}
             >
               <span className="slot-title">
-                {s.slot + 1}
+                {slotLabel(s.slot, lite)}
                 <span
                   className="color-swatch"
                   style={{ backgroundColor: s.color ?? '#526373' }}
@@ -123,7 +136,6 @@ export function AmsSettings({
           ))}
         </div>
       )}
-      <p className="ams-state">スライス設定: Generic PLA</p>
     </section>
   );
 }

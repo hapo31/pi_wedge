@@ -5,6 +5,7 @@ export type PrintState = {
   operation: Operation | null;
   message: string;
   key: string | null;
+  missing?: boolean;
 };
 function createUuid() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -36,12 +37,14 @@ export class PrintController {
           if (
             !/^[0-9a-f-]{36}$/i.test(saved.key) ||
             typeof saved.settings?.useAms !== 'boolean' ||
+            (saved.settings.printerId !== undefined &&
+              !/^[a-z0-9][a-z0-9-]{0,31}$/.test(saved.settings.printerId)) ||
             (saved.settings.useAms &&
               (!Array.isArray(saved.settings.amsMapping) ||
                 saved.settings.amsMapping.length !== 1 ||
                 !Number.isInteger(saved.settings.amsMapping[0]) ||
                 saved.settings.amsMapping[0] < 0 ||
-                saved.settings.amsMapping[0] > 3))
+                saved.settings.amsMapping[0] > (saved.settings.printerId ? 15 : 3)))
           )
             throw new Error('Invalid saved request');
           this.settings = saved.settings;
@@ -49,7 +52,7 @@ export class PrintController {
           this.state.operation = saved.operation ?? null;
           this.state.message =
             this.state.operation?.state === 'accepted'
-              ? '印刷開始の要求を受け付けました。'
+              ? 'プリンターが印刷要求を受け付けました。'
               : this.state.operation?.state === 'unknown'
                 ? '結果が不明です。プリンターの画面を確認してください。'
                 : this.state.operation?.state === 'failed'
@@ -87,6 +90,7 @@ export class PrintController {
     const request = unresolved
       ? this.settings
       : {
+          ...(settings.printerId ? { printerId: settings.printerId } : {}),
           useAms: settings.useAms,
           ...(settings.useAms ? { amsMapping: [...(settings.amsMapping ?? [])] } : {}),
         };
@@ -105,34 +109,57 @@ export class PrintController {
       this.update({ ...this.state });
       return;
     }
-    this.state = { ...this.state, busy: true, message: '印刷要求を送信中…' };
+    this.state = { ...this.state, busy: true, missing: false, message: '印刷要求を送信中…' };
     this.update({ ...this.state });
     try {
       const operation = await this.send(fileId, this.state.key!, this.settings);
-      this.state.operation = operation;
-      this.state.message =
-        operation.state === 'accepted'
-          ? '印刷開始の要求を受け付けました。'
-          : operation.state === 'pending'
-            ? '印刷要求を処理中です。'
-            : operation.state === 'unknown'
-              ? '結果が不明です。プリンターの画面を確認してください。'
-              : operation.error
-                ? errorMessage(new ApiError(502, operation.error.code, operation.error.message))
-                : '印刷できませんでした。';
+      this.receive(operation);
     } catch (error) {
       this.state.message =
         error instanceof ApiError
           ? errorMessage(error)
           : '通信に失敗しました。プリンターを確認し、「結果を確認」を押してください。';
     } finally {
-      this.state.busy = false;
-      try {
-        this.persist(fileId);
-      } catch {
-        /* The pre-dispatch key is already stored. */
-      }
-      this.update({ ...this.state });
+      this.finish(fileId);
     }
+  }
+  async check(fileId: string, read: (key: string) => Promise<Operation>) {
+    const key = this.state.key;
+    if (this.state.busy || !key) return;
+    this.state = { ...this.state, busy: true, missing: false };
+    this.update({ ...this.state });
+    try {
+      this.receive(await read(key));
+    } catch (error) {
+      this.state.missing =
+        !this.state.operation && error instanceof ApiError && error.code === 'operation_not_found';
+      this.state.message = this.state.missing
+        ? '印刷要求が見つかりません。同じ要求を再送できます。'
+        : errorMessage(error);
+    } finally {
+      this.finish(fileId);
+    }
+  }
+  private receive(operation: Operation) {
+    this.state.operation = operation;
+    this.state.message =
+      operation.state === 'accepted'
+        ? 'プリンターが印刷要求を受け付けました。'
+        : operation.state === 'pending'
+          ? '印刷要求を処理中です。'
+          : operation.state === 'unknown'
+            ? '結果が不明です。プリンターの画面を確認してください。'
+            : operation.error
+              ? errorMessage(new ApiError(502, operation.error.code, operation.error.message))
+              : '印刷できませんでした。';
+  }
+  private finish(fileId: string) {
+    this.state.busy = false;
+    try {
+      this.persist(fileId);
+    } catch {
+      /* The pre-dispatch key is already stored. */
+    }
+    this.update({ ...this.state });
   }
 }

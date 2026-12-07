@@ -56,10 +56,10 @@ export function previewTextOptions(plateId: string, previewId = '') {
   });
 }
 
-export function printerStatusOptions(plateId: string, previewId = '') {
+export function printerStatusOptions(plateId: string, previewId: string, printerId: string) {
   return queryOptions({
-    queryKey: ['printer-status', plateId, previewId],
-    queryFn: ({ signal }) => getPrinterStatus(plateId, signal),
+    queryKey: ['printer-status', plateId, previewId, printerId],
+    queryFn: ({ signal }) => getPrinterStatus(plateId, previewId, printerId, signal),
     staleTime: 0,
     gcTime: 0,
   });

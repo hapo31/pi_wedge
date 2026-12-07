@@ -7,6 +7,7 @@ import { fetchPreview, errorMessage } from './api.js';
 import { previewDataOptions, previewTextOptions } from './query-options.js';
 import { usePreviewLayout } from './App.js';
 import { ExternalStoragePanel } from './ExternalStoragePanel.js';
+import { StudioPrintPanel } from './StudioPrintPanel.js';
 function duration(seconds: number | null) {
   if (seconds === null) return '未取得';
   const minutes = Math.ceil(seconds / 60);
@@ -18,6 +19,7 @@ export function PreviewScreen() {
   const navigate = useNavigate();
   const [reslicing, setReslicing] = useState(false);
   const [writing, setWriting] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [sliceError, setSliceError] = useState('');
   const resliceAbort = useRef<AbortController | null>(null);
   useEffect(() => () => resliceAbort.current?.abort(), []);
@@ -53,9 +55,9 @@ export function PreviewScreen() {
     if (data) updatePreview(data);
   }, [data, updatePreview]);
   useEffect(() => {
-    setPrintBusy(writing || reslicing);
+    setPrintBusy(writing || reslicing || printing);
     return () => setPrintBusy(false);
-  }, [writing, reslicing, setPrintBusy]);
+  }, [writing, reslicing, printing, setPrintBusy]);
   async function reslice(printerProfile: PrinterProfile) {
     if (reslicing) return;
     const abort = new AbortController();
@@ -203,7 +205,7 @@ export function PreviewScreen() {
           <select
             id="printer-profile"
             value={printerProfile}
-            disabled={!file || reslicing || writing}
+            disabled={!file || reslicing || writing || printing}
             onChange={(event) => void reslice(event.target.value as PrinterProfile)}
           >
             <option value="a1-mini-0.4">A1 mini · 180 mm</option>
@@ -217,10 +219,18 @@ export function PreviewScreen() {
           )}
           <small>0.4 mm ノズル · Generic PLA</small>
         </div>
+        {data?.printerEnabled && !!data.printTargets?.length && (
+          <StudioPrintPanel
+            key={data.previewId}
+            data={data}
+            disabled={reslicing || writing}
+            onBusy={setPrinting}
+          />
+        )}
         <ExternalStoragePanel
           uuid={uuid}
           available={file?.format === 'gcode.3mf'}
-          disabled={!file || reslicing}
+          disabled={!file || reslicing || printing}
           onBusy={setWriting}
         />
         {file && (

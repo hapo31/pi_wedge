@@ -30,8 +30,14 @@ export async function getPreviewText(plateId: string, previewId: string, signal:
   return text;
 }
 
-export async function getPrinterStatus(plateId: string, signal: AbortSignal) {
-  const response = await fetchPreview(`/preview/${plateId}/printer`, { signal });
+export async function getPrinterStatus(
+  plateId: string,
+  previewId: string,
+  printerId: string,
+  signal: AbortSignal,
+) {
+  const search = new URLSearchParams({ previewId, printerId });
+  const response = await fetchPreview(`/preview/${plateId}/printer?${search}`, { signal });
   const status = (await response.json()) as PrinterStatus;
   signal.throwIfAborted();
   return status;

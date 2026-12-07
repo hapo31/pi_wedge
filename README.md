@@ -54,17 +54,19 @@ MCPクライアントには `http://サーバーのLAN-IP:3000/mcp` をStreamabl
 
 プレビューの「外部ストレージ」でサーバーに接続したUSBを選び、「書き込む」で `.gcode.3mf` を保存する。未マウントのUSBも一覧に表示し、書き込み時にマウントする。「更新」で接続し直したUSBを取得できる。保存対象はダウンロードと同じ最新のプレート集合全体で、既存ファイルは上書きしない。プリンター設定は不要。[OSの準備・権限・確認手順](docs/usb-storage.md)を参照。
 
-画面の印刷・AMS操作はUSB書き込みに置き換えている。管理用LAN印刷APIとAMS状態取得APIは引き続き利用できる。プレート一覧は切替中もDOM・画像・スクロール位置を保持し、TanStack QueryとTanStack Routerで取得・遷移を管理する。[プレビュー設計](docs/preview.md)を参照。
+Studioバックエンドを有効にすると、プレビューに「印刷先」「フィラメント供給」「Bambu Studioで印刷」が表示される。対象機種のプリンターを選び、取得したAMSの材料・色から使用するスロット、または外部スプールを指定して印刷する。プレート一覧は切替中もDOM・画像・スクロール位置を保持し、TanStack QueryとTanStack Routerで取得・遷移を管理する。[プレビュー設計](docs/preview.md)を参照。
 
 ## 印刷の制約
 
-プリンターは既定で無効。現行のLANアダプターはFTPS/MQTTを使用し、ファームウェアとLAN Only / Developer Modeの設定に依存する。印刷の`accepted`は要求受付を表し、造形完了を表さない。[設定・実機確認手順](docs/printer.md)を参照。
+プリンターは既定で無効。LANアダプターはFTPS/MQTTを使用し、ファームウェアとLAN Only / Developer Modeの設定に依存する。印刷の`accepted`は要求受付を表し、造形完了を表さない。[設定・実機確認手順](docs/printer.md)を参照。
 
-管理用の停止APIは`POST /api/printer/stop`（Bearer・Idempotency-Key UUID・JSON `{}`）。停止操作もSQLiteに保存し、同じキーでは再送しない。[API仕様と例](docs/api-design.md)を参照。
+LANバックエンドの停止APIは`POST /api/printer/stop`（Bearer・Idempotency-Key UUID・JSON `{}`）。停止操作もSQLiteに保存し、同じキーでは再送しない。[API仕様と例](docs/api-design.md)を参照。
 
 造形完了・品質、停止REST API経由の実機キャンセル、AMS供給・複数プレートの実印刷、Pi 5の最大入力性能、実スマートフォンでの受入れは未検証。[検証記録・残る受入れ確認 #10](https://github.com/hapo31/pi_wedge/issues/10)で管理する。
 
-クラウド印刷とBambu Connect連携は未実装。LAN Only / Developer ModeとHandyは併用できない。Handyを維持する場合は通常モードのまま、Windows/Macへ成果物をダウンロードしてConnectで印刷する手順がある（当環境での互換性・実印刷は未検証）。[手順と制約](docs/printer.md#handyとの併用とbambu-connect)、[調査・未確認事項 #1](https://github.com/hapo31/pi_wedge/issues/1)を参照。
+Studioバックエンドは実験的なオプション。公式Studio 2.9.2、Network Plug-in、専用X11セッションと印刷画面の登録が必要。対応するA1 mini / P2Sの印刷先を設定できる。[Studioの設定と検証手順](docs/printer.md#bambu-studioバックエンド)を参照。
+
+Bambu Connectを使う場合は、通常モードのままWindows/Macへ成果物をダウンロードして手動で開く。[手順と制約](docs/printer.md#handyとの併用とbambu-connect)、[調査・未確認事項 #1](https://github.com/hapo31/pi_wedge/issues/1)を参照。
 
 ## ドキュメント
 
