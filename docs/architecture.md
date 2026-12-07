@@ -20,7 +20,8 @@ flowchart LR
   Q --> M[ModelConverter / FreeCAD]
   Q --> F
   P --> F
-  P --> B[Printer interface / FTPS + MQTT TLS]
+  P --> B[LAN printer / FTPS + MQTT TLS]
+  P --> BS[Bambu Studio / X11 + MQTT TLS status]
   B --> R[A1 mini]
 ```
 

@@ -20,6 +20,7 @@ import {
   OperationSchema,
   PrintRequestSchema,
   PrinterStatusSchema,
+  PrinterId,
   PrinterOperationSchema,
   StopOperationSchema,
   StopRequestSchema,
@@ -520,14 +521,15 @@ export function createApp(services?: Services & { ready?: boolean }) {
         path: '/api/printer/status',
         operationId: 'getPrinterStatus',
         security: secured,
-        summary: 'Read current printer and AMS Lite slot state',
+        summary: 'Read current printer and AMS state',
         description:
-          'Read-only LAN MQTT snapshot, cached for up to five seconds. Does not move or heat the printer or change AMS configuration. Returns material, display color and occupancy for slots 0–3; null means unknown. Remaining percentage is printer-reported, not a measured guarantee. RFID, device identities and credentials are omitted.',
-        responses: { 200: json(PrinterStatusSchema, 'Printer and AMS Lite snapshot'), ...errors },
+          'Read-only LAN MQTT snapshot, cached for up to five seconds. Studio mode requires the configured printerId. Returns material, display color and occupancy for standard AMS slots.',
+        request: { query: z.object({ printerId: PrinterId.optional() }).strict() },
+        responses: { 200: json(PrinterStatusSchema, 'Printer and AMS snapshot'), ...errors },
       }),
       async (c) => {
         c.header('Cache-Control', 'no-store');
-        return c.json(await printer.status(), 200);
+        return c.json(await printer.status(false, c.req.valid('query').printerId), 200);
       },
     );
     const FileRequest = z.object({ fileId: Uuid }).strict();
@@ -539,7 +541,7 @@ export function createApp(services?: Services & { ready?: boolean }) {
         security: secured,
         summary: 'Transfer a slice UUID to the A1 mini',
         description:
-          'Reads a server-generated ready gcode.3mf from storage and sends it by FTPS. Writes printer storage only; does not start heating or motion. Can be called independently of print.',
+          'LAN backend only. Sends a server-generated ready gcode.3mf by FTPS and writes printer storage only. Studio mode returns printer_operation_unsupported.',
         request: {
           body: {
             required: true,
@@ -566,7 +568,7 @@ export function createApp(services?: Services & { ready?: boolean }) {
         security: secured,
         summary: 'Explicitly start physical printing',
         description:
-          'PHYSICAL SIDE EFFECT: heats and moves the printer. Uploads the selected gcode.3mf first, then dispatches one MQTT print command. If options.plate is omitted, uses the result metadata plate (1 for legacy results); an explicit plate overrides it. The resolved plate is persisted and compared for idempotency. Idempotency-Key (UUID) is mandatory: repeat the same key/content to read the previous operation; never automatically retry with a new key. pending → accepted/failed/unknown. accepted means printer ACK, not completed printing; 504/unknown requires physical inspection. Same key with different content is 409. Other data APIs never invoke this action. AIエージェントは実行前に、モデル、スライスのフィラメント設定、AMS使用有無と選択スロット（材料・色）、ベッドレベリング等の設定をユーザーへ提示し、確認を得ることを推奨します。Read /api/printer/status for current AMS information. AMS selection controls the feed slot; it does not change the sliced material or temperatures. Only a single-filament AMS Lite mapping (0–3) is supported. The selected slot is checked again before upload.',
+          'PHYSICAL SIDE EFFECT: heats and moves the printer. LAN mode sends the artifact by FTPS and dispatches one MQTT print command. Studio mode requires options.printerId and sends the selected sliced plate using Studio. If options.plate is omitted, uses the result metadata plate (1 for legacy results). The destination, supply and resolved plate are persisted. Idempotency-Key (UUID) is mandatory. Same key with different content is 409. pending → accepted/failed/unknown. Studio acceptance requires telemetry identifying the operation UUID. A 504/unknown requires physical inspection. AIエージェントは実行前にモデル、スライスの材料、プリンター、AMSスロット（材料・色）、ベッド設定をユーザーへ提示し、確認を得てください。 The selected AMS tray is checked again before sending.',
         request: {
           headers: z.object({ 'Idempotency-Key': Uuid }),
           body: {
@@ -612,7 +614,7 @@ export function createApp(services?: Services & { ready?: boolean }) {
         security: secured,
         summary: 'Explicitly stop the current physical print',
         description:
-          'PHYSICAL SIDE EFFECT: requests cancellation of the current printer job; cleanup motion may continue. No file upload or print start. Bearer and a persistent Idempotency-Key UUID are required. Send an empty JSON object. pending → accepted/failed/unknown; accepted is a stop command ACK, not confirmation that all motion has stopped. Repeat the same key to read the stored result, never automatically resend with a new key. One printer command at a time. An unresolved start permits a stop once dispatch is idle, but remains unresolved. An unresolved stop blocks new stop and print keys until physical inspection and manual resolution.',
+          'PHYSICAL SIDE EFFECT: requests cancellation of the current printer job in LAN mode. Studio mode returns printer_operation_unsupported. Bearer and a persistent Idempotency-Key UUID are required. Send an empty JSON object. pending → accepted/failed/unknown. Repeat the same key to read the result. An unresolved stop blocks new stop and print keys until physical inspection and manual resolution.',
         request: {
           headers: z.object({ 'Idempotency-Key': Uuid }),
           body: {

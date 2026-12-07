@@ -44,5 +44,6 @@ export interface Printer {
   readStatus(): Promise<PrinterStatus>;
   upload(file: FileMetadata, path: string): Promise<{ remotePath: string }>;
   startPrint(remotePath: string, options: PrintOptions, operationId: string): Promise<void>;
+  printArtifact?(path: string, options: PrintOptions, operationId: string): Promise<void>;
   stopPrint(operationId: string): Promise<void>;
 }

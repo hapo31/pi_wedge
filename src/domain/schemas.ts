@@ -122,24 +122,40 @@ export const HistoryResponseSchema = z
     nextCursor: Uuid.nullable(),
   })
   .openapi('SliceHistoryPage');
+export const PrinterId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/);
+export const PrintTargetSchema = z.object({
+  id: PrinterId,
+  name: z.string().min(1).max(60),
+  profile: z.enum(['a1-mini-0.4', 'p2s-0.4']),
+  amsSlots: z.array(z.number().int().min(0).max(15)).max(16),
+  externalSpool: z.boolean(),
+});
+export type PrintTarget = z.infer<typeof PrintTargetSchema>;
+const AmsSlot = z.number().int().min(0).max(15);
 const PrintOptionsBase = z
   .object({
     plate: PlateNumber,
+    printerId: PrinterId.optional(),
     bedLeveling: z.boolean().default(true),
     flowCalibration: z.boolean().default(false),
     vibrationCalibration: z.boolean().default(false),
     timelapse: z.boolean().default(false),
     useAms: z.boolean().default(false),
-    amsMapping: z.array(z.number().int().min(0).max(3)).max(1).optional().openapi({
-      description: 'Single-filament AMS Lite slot, zero-based (0–3). Required when useAms is true.',
+    amsMapping: z.array(AmsSlot).max(1).optional().openapi({
+      description: 'One standard AMS slot (4 × unit + tray). Required when useAms is true.',
     }),
   })
   .strict();
-function validateAms(v: { useAms: boolean; amsMapping?: number[] }, c: z.RefinementCtx) {
+function validateAms(
+  v: { useAms: boolean; amsMapping?: number[]; printerId?: string },
+  c: z.RefinementCtx,
+) {
   if (v.useAms && v.amsMapping?.length !== 1)
     c.addIssue({ code: 'custom', message: 'useAms requires one amsMapping slot' });
   if (!v.useAms && v.amsMapping)
     c.addIssue({ code: 'custom', message: 'amsMapping requires useAms' });
+  if (!v.printerId && v.amsMapping?.some((slot) => slot > 3))
+    c.addIssue({ code: 'custom', message: 'The default printer supports slots 0–3' });
 }
 export const PrintOptionsSchema = PrintOptionsBase.extend({ plate: PlateNumber.default(1) })
   .superRefine(validateAms)
@@ -197,12 +213,12 @@ export const PrinterStatusSchema = z
     observedAt: z.string().datetime(),
     gcodeState: z.string().max(40).nullable(),
     amsConnected: z.boolean().nullable(),
-    currentSlot: z.number().int().min(0).max(3).nullable(),
+    currentSlot: AmsSlot.nullable(),
     externalSpoolActive: z.boolean().nullable(),
     slots: z
       .array(
         z.object({
-          slot: z.number().int().min(0).max(3),
+          slot: AmsSlot,
           present: z.boolean().nullable(),
           material: z.string().max(40).nullable(),
           color: z
@@ -213,14 +229,15 @@ export const PrinterStatusSchema = z
           active: z.boolean(),
         }),
       )
-      .max(4),
+      .max(16),
   })
   .openapi('PrinterStatus');
 export type PrinterStatus = z.infer<typeof PrinterStatusSchema>;
 export const BrowserPrintSchema = z
   .object({
+    printerId: PrinterId.optional(),
     useAms: z.boolean().default(false),
-    amsMapping: z.array(z.number().int().min(0).max(3)).length(1).optional(),
+    amsMapping: z.array(AmsSlot).length(1).optional(),
   })
   .strict()
   .superRefine((v, c) => {

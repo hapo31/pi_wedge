@@ -486,3 +486,42 @@ it('uses the P2S bed stride and rejects mixed printer containers', async () => {
     ),
   ).rejects.toMatchObject({ code: 'command_failed' });
 });
+
+it('passes only the selected sliced plate to Studio and preserves its G-code and checksum', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pi-wedge-studio-plate-'));
+  dirs.push(dir);
+  const runner = new ProcessRunner(10000);
+  const script = resolve('scripts/append-plate.py');
+  const first = join(dir, 'first.3mf');
+  const second = join(dir, 'second.3mf');
+  const combined = join(dir, 'combined.3mf');
+  const output = join(dir, 'studio.3mf');
+  const gcode = GCODE.replace('1m 2s', '3m');
+  const sliced = containerEntries(gcode);
+  sliced['Metadata/slice_info.config'] = sliced['Metadata/slice_info.config']!.replace(
+    '</plate>',
+    '<filament id="1" type="PLA"/></plate>',
+  );
+  sliced['_rels/.rels'] = '<Relationships/>';
+  await writeFile(first, pack({ ...containerEntries(), '_rels/.rels': '<Relationships/>' }));
+  await writeFile(second, pack(sliced));
+  await runner.run('/usr/bin/python3', [script, first, second, combined, '1048576'], dir);
+  await runner.run(
+    '/usr/bin/python3',
+    [script, '--studio-plate', combined, output, '2', '1048576'],
+    dir,
+  );
+  expect(await listPlates(output)).toEqual([1]);
+  expect(await listPlates(combined)).toEqual([1, 2]);
+  expect(await content(output, 'Metadata/plate_1.gcode')).toBe(gcode);
+  expect(await content(output, 'Metadata/plate_1.gcode.md5')).toBe(
+    sliced['Metadata/plate_1.gcode.md5'],
+  );
+  expect(await content(output, 'Metadata/model_settings.config')).toContain(
+    'Metadata/plate_1.gcode',
+  );
+  expect(await content(output, '3D/3dmodel.model')).toContain('<resources />');
+  const archive = await openArchive(output);
+  expect(archive.entries.some((entry) => entry.fileName.includes('/Objects/'))).toBe(false);
+  archive.zip.close();
+});

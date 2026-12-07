@@ -348,12 +348,77 @@ def append(parent_path, new_path, output_path, limit):
         print(json.dumps({'plate': plate}))
 
 
+def studio_plate(input_path, output_path, plate, limit):
+    """Build a single-plate, sliced-only copy for Studio. Never re-slice."""
+    require(1 <= plate <= 100)
+    with archive(input_path, limit) as source:
+        model, settings, info = (xml(source, name) for name in (MODEL, SETTINGS, INFO))
+        for tag in ('resources', 'build'):
+            element = model.find(f'{{{CORE}}}{tag}')
+            require(element is not None)
+            element.clear()
+        model.set('xmlns:p', PROD)
+        model.set('xmlns:BambuStudio', 'http://schemas.bambulab.com/package/2021')
+        selected = next(p for p in settings.findall('plate') if number(p, 'plater_id') == plate)
+        selected_info = next(p for p in info.findall('plate') if number(p, 'index') == plate)
+        filaments = selected_info.findall('filament')
+        require(len(filaments) == 1 and filaments[0].get('type') == 'PLA')
+        for instance in selected.findall('model_instance'):
+            selected.remove(instance)
+        metadata(selected, 'plater_id').set('value', '1')
+        metadata(selected, 'gcode_file').set('value', 'Metadata/plate_1.gcode')
+        metadata(selected_info, 'index').set('value', '1')
+        for item in list(info.findall('plate')):
+            if item is not selected_info:
+                info.remove(item)
+        selected_settings = ET.Element('config')
+        selected_settings.append(selected)
+
+        old_prefix = f'Metadata/plate_{plate}'
+        new_prefix = 'Metadata/plate_1'
+        require(all(old_prefix + suffix in source.namelist() for suffix in ('.gcode', '.gcode.md5')))
+        sources = {}
+        for name in source.namelist():
+            if name.startswith('3D/') and name != MODEL:
+                continue
+            match = re.match(r'Metadata/plate_([1-9]\d*)(?=[._]|$)', name)
+            if match and int(match[1]) != plate:
+                continue
+            target = new_prefix + name[len(old_prefix):] if match else name
+            require(target not in sources)
+            sources[target] = (source, name)
+        replacements = {
+            MODEL: serialize(model),
+            SETTINGS: serialize(selected_settings),
+            INFO: serialize(info),
+        }
+        for name in ('_rels/.rels', 'Metadata/_rels/model_settings.config.rels'):
+            tree = xml(source, name)
+            for relation in list(tree):
+                target = relation.get('Target').lstrip('/')
+                if re.match(r'Metadata/plate_[1-9]\d*(?=[._]|$)', target):
+                    if not target.startswith((old_prefix + '.', old_prefix + '_')):
+                        tree.remove(relation)
+                        continue
+                    target = new_prefix + target[len(old_prefix):]
+                    relation.set('Target', '/' + target)
+                if target not in sources:
+                    tree.remove(relation)
+            replacements[name] = serialize(tree)
+        if SEQUENCE in sources:
+            sequence = json.loads(read(source, SEQUENCE))
+            replacements[SEQUENCE] = json.dumps({'plate_1': sequence[f'plate_{plate}']}).encode()
+        write_archive(output_path, sources, replacements, {}, {}, limit)
+
+
 if __name__ == '__main__':
     try:
         if sys.argv[1] == '--bambu-settings':
             bambu_settings(sys.argv[2], sys.argv[3], int(sys.argv[4]))
         elif sys.argv[1] == '--repair':
             repair(sys.argv[2], sys.argv[3], int(sys.argv[4]))
+        elif sys.argv[1] == '--studio-plate':
+            studio_plate(sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]))
         else:
             append(sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]))
     except Exception:

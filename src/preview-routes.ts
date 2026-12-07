@@ -17,6 +17,8 @@ import {
   PrintOptionsSchema,
   BrowserPrintSchema,
   PrinterStatusSchema,
+  PrinterId,
+  PrintTargetSchema,
   Uuid,
   HistoryResponseSchema,
   SliceNameSchema,
@@ -114,6 +116,7 @@ export function registerPreviewRoutes(
                   }),
                   displayName: z.string(),
                   printerEnabled: z.boolean(),
+                  printTargets: z.array(PrintTargetSchema).optional(),
                   printerProfile: z.enum(['a1-mini-0.4', 'p2s-0.4']),
                   plateId: Uuid,
                   previewId: Uuid,
@@ -132,11 +135,21 @@ export function registerPreviewRoutes(
         c.req.valid('param').uuid,
         c.req.valid('query').previewId,
       );
+      const targets =
+        services.config.PRINTER_ENABLED &&
+        details.file.format === 'gcode.3mf' &&
+        services.files.ready(details.file.id).sourceModelId
+          ? services.printer.destinations(details.printerProfile)
+          : [];
       return c.json(
         {
           ...details,
           printerEnabled:
-            services.config.PRINTER_ENABLED && details.printerProfile === 'a1-mini-0.4',
+            services.config.PRINTER_ENABLED &&
+            (services.config.PRINTER_BACKEND === 'studio'
+              ? targets.length > 0
+              : details.printerProfile === 'a1-mini-0.4'),
+          ...(targets.length ? { printTargets: targets } : {}),
         },
         200,
       );
@@ -432,13 +445,16 @@ export function registerPreviewRoutes(
       path: '/preview/{uuid}/printer',
       operationId: 'getBrowserPrinterStatus',
       security: [],
-      summary: 'Read AMS Lite state for a ready LAN preview',
+      summary: 'Read AMS state for a ready LAN preview',
       description:
-        'Trusted LAN, ready slice UUID required. Returns only the bounded printer state and AMS Lite slot snapshot; no identifiers, RFID, credentials or raw telemetry. Read-only: does not change AMS or start a print. Snapshot may be cached for five seconds.',
-      request: { params },
+        'Trusted LAN, ready slice UUID required. In Studio mode, printerId selects a configured destination of the same sliced profile. Returns bounded printer state and AMS trays. The snapshot may be cached for five seconds. Read-only.',
+      request: {
+        params,
+        query: z.object({ previewId: Uuid.optional(), printerId: PrinterId.optional() }).strict(),
+      },
       responses: {
         200: {
-          description: 'Printer and AMS Lite snapshot',
+          description: 'Printer and AMS snapshot',
           content: { 'application/json': { schema: PrinterStatusSchema } },
         },
         502: error('Printer status unavailable'),
@@ -446,10 +462,20 @@ export function registerPreviewRoutes(
       },
     }),
     async (c) => {
-      await preview.selection(c.req.valid('param').uuid);
+      const { printerId, previewId } = c.req.valid('query');
+      const { selected } = await preview.selection(c.req.valid('param').uuid, previewId);
       if (!services.config.PRINTER_ENABLED)
         throw new AppError('printer_disabled', 'Printer is not configured', 503);
-      return c.json(await services.printer.status(), 200);
+      if (printerId || services.config.PRINTER_BACKEND === 'studio') {
+        const file = services.files.ready(selected.fileId);
+        if (file.format !== 'gcode.3mf' || !file.sourceModelId)
+          throw new AppError('wrong_kind', 'Printer status requires a printable slice', 409);
+        services.printer.validateDestination(
+          printerId,
+          file.sliceOptions?.printerProfile ?? 'a1-mini-0.4',
+        );
+      }
+      return c.json(await services.printer.status(false, printerId), 200);
     },
   );
   app.use('/preview/:uuid/print', async (c, next) => {
@@ -475,7 +501,7 @@ export function registerPreviewRoutes(
       c.req.header('Content-Type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json' &&
       (await c.req.text()).length
     )
-      throw new AppError('invalid_request', 'AMS settings require application/json', 400);
+      throw new AppError('invalid_request', 'Print settings require application/json', 400);
     await next();
   });
   app.openapi(
@@ -486,7 +512,7 @@ export function registerPreviewRoutes(
       security: [],
       summary: 'Start the previewed print after explicit browser confirmation',
       description:
-        'PHYSICAL SIDE EFFECT: uploads, heats and moves the printer. Trusted LAN browser action, no token entry. Origin must match the request origin; cross-origin and missing-Origin requests are rejected and CORS is not enabled. Send an empty body for external-spool defaults, or application/json with useAms and one zero-based amsMapping slot (0–3), plus an Idempotency-Key UUID. The selected supply source must be shown in the browser confirmation. Query previewId selects the confirmed preview within the plate set (default first available). Other print options use defaults and the same persistent PrinterService as the authenticated API. pending → accepted/failed/unknown. accepted is command ACK, not completed printing. Repeat the same key to read the prior result; never automatically retry with a new key.',
+        'PHYSICAL SIDE EFFECT: transfers the chosen plate, heats and moves the printer. Same-origin POST with an Idempotency-Key UUID, after browser confirmation. Studio mode requires application/json with printerId and useAms. If useAms is true, amsMapping contains one slot (4 × unit + tray). LAN mode also accepts an empty body for external-spool defaults. Query previewId selects the confirmed plate. pending → accepted/failed/unknown. Studio acceptance requires telemetry identifying the operation UUID. Repeat the same key to retrieve its prior result.',
       request: {
         params,
         query: PreviewSelectionQuery,
@@ -519,7 +545,7 @@ export function registerPreviewRoutes(
         if (
           c.req.header('Content-Type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json'
         )
-          throw new AppError('invalid_request', 'AMS settings require application/json', 400);
+          throw new AppError('invalid_request', 'Print settings require application/json', 400);
         let body: unknown;
         try {
           body = JSON.parse(raw);
@@ -540,6 +566,35 @@ export function registerPreviewRoutes(
         c.req.valid('header')['Idempotency-Key'],
       );
       return c.json(op, op.state === 'unknown' ? 504 : op.state === 'failed' ? 502 : 200);
+    },
+  );
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/preview/{uuid}/print/{operationId}',
+      operationId: 'getBrowserPrintOperation',
+      security: [],
+      summary: 'Read an existing print operation for this preview',
+      description:
+        'Requires the exact print operation UUID as well as its preview. Reads storage without dispatching the operation.',
+      request: { params: params.extend({ operationId: Uuid }), query: PreviewSelectionQuery },
+      responses: { 200: operation('Stored print operation'), ...errors },
+    }),
+    async (c) => {
+      const { uuid, operationId } = c.req.valid('param');
+      const { selected } = await preview.selection(uuid, c.req.valid('query').previewId);
+      const op = services.printer.get(operationId);
+      if (
+        'action' in op ||
+        op.fileId !== selected.fileId ||
+        op.options.plate !== selected.sourcePlate
+      )
+        throw new AppError(
+          'operation_not_found',
+          'Print operation does not belong to this preview',
+          404,
+        );
+      return c.json(op, 200);
     },
   );
 }

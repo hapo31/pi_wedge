@@ -6,50 +6,78 @@ import type {
   PrintOperation,
   StopPrintOperation,
   PrinterStatus,
+  PrintTarget,
 } from '../domain/schemas.js';
 import { PrintOptionsSchema, Uuid } from '../domain/schemas.js';
+import type { PrinterProfile } from '../domain/printers.js';
 import { AppError, safeError, logError } from '../domain/errors.js';
 import { listPlates } from '../adapters/gcode.js';
 import { FileService } from './files.js';
+export type ConfiguredPrintTarget = PrintTarget & { printer: Printer };
 export class PrinterService {
   private busy = false;
-  private snapshot: PrinterStatus | null = null;
-  private statusRequest: Promise<PrinterStatus> | null = null;
-  async status(fresh = false): Promise<PrinterStatus> {
-    if (!fresh && this.snapshot && Date.now() - Date.parse(this.snapshot.observedAt) < 5000)
-      return this.snapshot;
-    if (this.statusRequest) return this.statusRequest;
-    this.statusRequest = this.printer
+  private snapshots = new Map<Printer, PrinterStatus>();
+  private statusRequests = new Map<Printer, Promise<PrinterStatus>>();
+  async status(fresh = false, printerId?: string): Promise<PrinterStatus> {
+    const { printer } = this.destination(printerId);
+    const snapshot = this.snapshots.get(printer);
+    if (!fresh && snapshot && Date.now() - Date.parse(snapshot.observedAt) < 5000) return snapshot;
+    const pending = this.statusRequests.get(printer);
+    if (pending) return pending;
+    const request = printer
       .readStatus()
       .then((status) => {
-        this.snapshot = status;
+        this.snapshots.set(printer, status);
         return status;
       })
       .finally(() => {
-        this.statusRequest = null;
+        this.statusRequests.delete(printer);
       });
-    return this.statusRequest;
+    this.statusRequests.set(printer, request);
+    return request;
   }
   constructor(
     private files: FileService,
     private printer: Printer,
     private dataDir: string,
+    private targets: ConfiguredPrintTarget[] = [],
   ) {}
-  private file(id: string) {
-    const file = this.files.ready(id);
-    if (file.format !== 'gcode.3mf' || !file.sourceModelId)
-      throw new AppError(
-        'wrong_kind',
-        'A1 mini printing requires a server-generated gcode.3mf UUID',
-        409,
-      );
-    if (file.sliceOptions?.printerProfile === 'p2s-0.4')
+  destinations(profile: PrinterProfile): PrintTarget[] {
+    return this.targets
+      .filter((target) => target.profile === profile)
+      .map(({ id, name, profile, amsSlots, externalSpool }) => ({
+        id,
+        name,
+        profile,
+        amsSlots,
+        externalSpool,
+      }));
+  }
+  validateDestination(printerId: string | undefined, profile: PrinterProfile) {
+    const target = this.destination(printerId);
+    if (target.profile !== profile)
       throw new AppError(
         'printer_profile_mismatch',
-        'The configured LAN printer supports A1 mini slices only',
+        'The selected printer does not match the sliced printer profile',
         409,
       );
-    return file;
+    return target.printer;
+  }
+  private destination(id?: string) {
+    if (!this.targets.length && !id) return { printer: this.printer, profile: 'a1-mini-0.4' };
+    const target = this.targets.find((target) => target.id === id);
+    if (!target) throw new AppError('printer_not_configured', 'Choose a configured printer', 409);
+    return target;
+  }
+  private file(id: string, printerId?: string) {
+    const file = this.files.ready(id);
+    if (file.format !== 'gcode.3mf' || !file.sourceModelId)
+      throw new AppError('wrong_kind', 'Printing requires a server-generated gcode.3mf UUID', 409);
+    const printer = this.validateDestination(
+      printerId,
+      file.sliceOptions?.printerProfile ?? 'a1-mini-0.4',
+    );
+    return { file, printer };
   }
   private async withFile<T>(id: string, fn: (path: string) => Promise<T>) {
     const root = resolve(this.dataDir, 'printer-tmp');
@@ -66,7 +94,13 @@ export class PrinterService {
     }
   }
   async upload(fileId: string) {
-    const file = this.file(fileId);
+    if (this.targets.length)
+      throw new AppError(
+        'printer_operation_unsupported',
+        'Studio only transfers whole print jobs',
+        409,
+      );
+    const { file } = this.file(fileId);
     if (this.busy)
       throw new AppError('printer_busy', 'Another printer operation is in progress', 409);
     this.busy = true;
@@ -129,7 +163,7 @@ export class PrinterService {
         );
       return existing;
     }
-    const file = this.file(fileId);
+    const { file, printer } = this.file(fileId, options.printerId);
     if (this.busy)
       throw new AppError('printer_busy', 'Another printer operation is in progress', 409);
     if (this.operations().some((o) => o.state === 'unknown' || o.state === 'pending'))
@@ -152,7 +186,7 @@ export class PrinterService {
       let dispatched = false;
       try {
         if (options.useAms) {
-          const status = await this.status(true),
+          const status = await this.status(true, options.printerId),
             slot = status.slots.find((s) => s.slot === options.amsMapping?.[0]);
           if (status.amsConnected !== true || slot?.present !== true)
             throw new AppError(
@@ -170,9 +204,14 @@ export class PrinterService {
         await this.withFile(fileId, async (path) => {
           if (!(await listPlates(path)).includes(options.plate))
             throw new AppError('plate_not_found', 'Plate does not exist', 404);
-          const { remotePath } = await this.printer.upload(file, path);
+          if (printer.printArtifact) {
+            dispatched = true;
+            await printer.printArtifact(path, options, key);
+            return;
+          }
+          const { remotePath } = await printer.upload(file, path);
           dispatched = true;
-          await this.printer.startPrint(remotePath, options, key);
+          await printer.startPrint(remotePath, options, key);
         });
         operation.state = 'accepted';
       } catch (error) {
@@ -207,6 +246,12 @@ export class PrinterService {
       );
     const existing = this.files.repository.get('stopOperation', key);
     if (existing) return existing;
+    if (this.targets.length)
+      throw new AppError(
+        'printer_operation_unsupported',
+        'Stop the job in Studio or on the printer',
+        409,
+      );
     if (this.busy)
       throw new AppError('printer_busy', 'Another printer operation is in progress', 409);
     if (

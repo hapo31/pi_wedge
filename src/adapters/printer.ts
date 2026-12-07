@@ -49,6 +49,13 @@ export class BambuLanPrinter implements Printer {
     };
   }
   async readStatus() {
+    return parsePrinterStatus(await this.readReport());
+  }
+  async readReport(
+    matches = (report: Record<string, unknown>) =>
+      !!report.ams && typeof report.ams === 'object' && !Array.isArray(report.ams),
+    reportTimeout = this.config.PRINTER_TIMEOUT_MS,
+  ) {
     let client: MqttClient | undefined;
     try {
       client = await this.connector(`mqtts://${this.config.PRINTER_HOST}:8883`, {
@@ -69,9 +76,10 @@ export class BambuLanPrinter implements Printer {
         report,
         randomUUID(),
         { pushing: { sequence_id: '0', command: 'pushall' } },
-        (p) => (p.ams && typeof p.ams === 'object' && !Array.isArray(p.ams) ? p : null),
+        (p) => (matches(p) ? p : null),
+        reportTimeout,
       );
-      return parsePrinterStatus(state as Record<string, unknown>);
+      return state as Record<string, unknown>;
     } catch {
       throw new AppError('printer_status_unavailable', 'Unable to read printer and AMS state', 502);
     } finally {
@@ -283,6 +291,7 @@ export class BambuLanPrinter implements Printer {
     operationId: string,
     payload: { print?: Record<string, unknown>; pushing?: Record<string, unknown> },
     match: (print: Record<string, unknown>) => unknown,
+    timeout = this.config.PRINTER_TIMEOUT_MS,
   ) {
     return new Promise<unknown>((resolve, reject) => {
       const started = Date.now();
@@ -340,7 +349,7 @@ export class BambuLanPrinter implements Printer {
           /* Ignore unrelated/malformed telemetry. */
         }
       };
-      const timer = setTimeout(() => failed('timeout'), this.config.PRINTER_TIMEOUT_MS);
+      const timer = setTimeout(() => failed('timeout'), timeout);
       client.on('message', message);
       client.once('error', transportError);
       client.once('close', connectionClosed);

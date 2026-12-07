@@ -35,6 +35,14 @@ const envSchema = z.object({
   FREECAD_PYTHON: z.string().default('/usr/bin/python3'),
   FREECAD_MODULE_PATH: z.string().default('/usr/lib/freecad-python3/lib'),
   PRINTER_ENABLED: bool,
+  PRINTER_BACKEND: z.enum(['lan', 'studio']).default('lan'),
+  STUDIO_PRINTERS_FILE: z.string().default(''),
+  STUDIO_DISPLAY: z
+    .string()
+    .regex(/^(:\d+(\.\d+)?)?$/)
+    .default(''),
+  STUDIO_XAUTHORITY: z.string().default(''),
+  STUDIO_TIMEOUT_MS: z.coerce.number().int().min(1000).max(180000).default(75000),
   PRINTER_HOST: z
     .string()
     .regex(/^[a-zA-Z0-9.-]*$/)
@@ -58,7 +66,17 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const c = parsed.data;
   if (c.STORAGE_BACKEND === 's3' && (!c.S3_ACCESS_KEY || !c.S3_SECRET_KEY))
     throw new Error('S3 credentials required');
-  if (c.PRINTER_ENABLED && (!c.PRINTER_HOST || !c.PRINTER_SERIAL || !c.PRINTER_ACCESS_CODE))
+  if (
+    c.PRINTER_ENABLED &&
+    c.PRINTER_BACKEND === 'studio' &&
+    (!c.STUDIO_PRINTERS_FILE || !c.STUDIO_DISPLAY || !c.STUDIO_XAUTHORITY)
+  )
+    throw new Error('Studio target file, dedicated X11 display and Xauthority are required');
+  if (
+    c.PRINTER_ENABLED &&
+    c.PRINTER_BACKEND === 'lan' &&
+    (!c.PRINTER_HOST || !c.PRINTER_SERIAL || !c.PRINTER_ACCESS_CODE)
+  )
     throw new Error('Printer host, serial and access code required');
   return c;
 }

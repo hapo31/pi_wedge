@@ -10,6 +10,7 @@ import { BoundedToolWorkspace, WorkspaceCommandRunner } from './adapters/tool-wo
 import { OrcaSlicerAdapter } from './adapters/orca.js';
 import { FreeCadConverter } from './adapters/converter.js';
 import { BambuLanPrinter, DisabledPrinter } from './adapters/printer.js';
+import { studioPrinters } from './adapters/studio-printer.js';
 import { FileService } from './services/files.js';
 import { JobService } from './services/jobs.js';
 import { PrinterService } from './services/printer.js';
@@ -23,6 +24,7 @@ export interface Services {
   externalStorage?: ExternalStorageService;
 }
 export async function bootstrap(config: Config) {
+  const targets = await studioPrinters(config);
   const repository = new Repository(resolve(config.DATA_DIR, 'metadata.sqlite'));
   repository.db.exec(
     'CREATE TABLE IF NOT EXISTS server_owner (singleton INTEGER PRIMARY KEY CHECK(singleton=1), pid INTEGER NOT NULL)',
@@ -85,8 +87,11 @@ export async function bootstrap(config: Config) {
   );
   const printer = new PrinterService(
     files,
-    config.PRINTER_ENABLED ? new BambuLanPrinter(config) : new DisabledPrinter(),
+    config.PRINTER_ENABLED && config.PRINTER_BACKEND === 'lan'
+      ? new BambuLanPrinter(config)
+      : new DisabledPrinter(),
     config.DATA_DIR,
+    targets,
   );
   const preview = new PreviewService(files, config.DATA_DIR, config.MAX_PREVIEW_MB * 1048576);
   // A unavailable storage must not prevent liveness/docs; keep API disabled until recovery succeeds.

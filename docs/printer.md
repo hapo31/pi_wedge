@@ -1,6 +1,61 @@
-# A1 mini LAN通信
+既定ではプリンター操作を無効にする。USB書き込みはプリンター設定なしで使える。印刷を有効にする場合は LAN アダプターか Bambu Studio アダプターを選ぶ。Handy併用の調査と実機の結果は [Issue #1](https://github.com/hapo31/pi_wedge/issues/1) に記録する。
 
-現行実装は以下のLAN用アダプターで、クラウド印刷とBambu Connect連携は未実装。Handy併用の調査・未確認事項・実装は[Issue #1](https://github.com/hapo31/pi_wedge/issues/1)で管理する。
+## Bambu Studioバックエンド
+
+`PRINTER_BACKEND=studio` は公式 Bambu Studio 2.9.2（v02.09.02.62）の GUI を使う実験的なバックエンド。A1 mini または P2S 向けの 0.4 mm / 単色 Generic PLA スライスを扱う。指定プレートから形状を取り除いた一時 3MF を作り、1 枚目として読み込ませる。元プレートの G-code・同梱 MD5 はバイト単位で保持する。Studio の設定に従って転送と開始を行い、pi_wedge の LAN 印刷コマンドや FTPS は使わない。
+
+### サーバーの準備
+
+1. x86_64 Linux 上で公式 Studio、公式 Network Plug-in、X11 ウィンドウマネージャー、`xdotool`、`xprop`、`xwininfo`、`xwd`、`python3` を用意する。pi_wedge と Studio は同じホストとし、サービスに専用 X11 ディスプレイへのアクセスを付与する。例えば Xvfb の 1440×960×24 と Openbox を使う。ディスプレイは `-nolisten tcp` と Xauthority で保護し、操作用デスクトップとは分ける。言語は英語、倍率・テーマ・ウィンドウ寸法は固定し、自動更新や通知が出た場合は画面状態を確認する。
+2. Studio でサインインし、対象機器の登録名が一意であることを確認する。通常モードでは Studio プロセスからプリンターへの LAN 通信と LAN ディスカバリーを遮断し、クラウド接続を使う。Studio 2.9.2 にはクラウド送信失敗後に条件付きで直接 LAN 開始へ切り替える処理がある。pi_wedge プロセスからは、AMS・実行中ジョブの照合用にプリンターの TLS MQTT 8883 を読めるようにする。[Studioの対象版の送信処理](https://github.com/bambulab/BambuStudio/blob/v02.09.02.62/src/slic3r/GUI/Jobs/PrintJob.cpp#L768)
+3. サーバー専用ユーザーから読み取れる権限（例 `0600`）で下記のプリンター一覧を保存する。パスは一覧ファイルを基準に解決する。 `caFile` には公式のプリンター CA を指定し、機器シリアルと証明書を照合する。`id` と `name` には機器シリアル・IP・アクセスコードを含めない。 `id`・`name`・`profile`・登録済み供給元は対象プレビューに表示される。
+4. 下記の手順でプリンターと供給元ごとの画面を登録する。 `PRINTER_ENABLED=true`、`PRINTER_BACKEND=studio`、`STUDIO_PRINTERS_FILE`、`STUDIO_DISPLAY`、`STUDIO_XAUTHORITY` を設定して pi_wedge を起動する。 `STUDIO_XAUTHORITY` は絶対パス。systemd 等の既存サービスから使う場合は、指定ディスプレイのソケットと Xauthority へアクセスできる構成で起動する。
+
+```json
+[
+  {
+    "id": "workshop-p2s",
+    "name": "工房 P2S",
+    "profile": "p2s-0.4",
+    "host": "printer.example.internal",
+    "serial": "PRINTERSERIAL",
+    "accessCode": "REPLACE_LOCALLY",
+    "caFile": "printer.cer",
+    "planFile": "workshop-p2s-controls.json"
+  }
+]
+```
+
+### Studio画面の登録と読み込み確認
+
+Studio の公開 CLI はファイル読込・スライス・書き出しを扱うため、印刷ダイアログは専用 X11 セッションから操作する。画面登録は同じログイン、言語、倍率、解像度、テーマ、プリンター、AMS 構成で採取する。[公式CLI](https://github.com/bambulab/BambuStudio/wiki/Command-Line-Usage)
+
+1. 保存済みの単色PLA 3MF に対して `python3 scripts/append-plate.py --studio-plate INPUT OUTPUT PLATE 209715200` を実行する。 `OUTPUT` は操作 UUID と同じ形式の `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.gcode.3mf` とする。Studio で開き、再スライスせず選択プレートの層数・時間・材料が表示されることを確認する。
+2. Studio の **Print plate** から **Send print job** を開き、プリンター、供給元、ベッドレベリング有効、他のキャリブレーションとタイムラプス無効を確認する。登録中は **Send** を押さない。印刷ジョブをキューに追加するUIや、プリンターのストレージへ保存するUIは使わない。
+3. 各クリックの直前状態を採取する。ドライバーはウィンドウタイトル、寸法、指定矩形の RGB ピクセルを照合する。採取時はマウスポインターを対象領域から外す。矩形はウィンドウ左上を原点とし、対象ボタンを含む部分を選ぶ。変動するサムネイル、推定時間、ジョブ名、時計は避ける。
+
+```bash
+export STUDIO_DRIVER_DISPLAY=:90
+export STUDIO_DRIVER_XAUTHORITY=/path/to/studio.Xauthority
+python3 scripts/studio-print.py fingerprint X Y 幅 高さ
+```
+
+画面登録 JSON のルートは供給元をキーにしたオブジェクト。キーは外部スプールの `external` または押す AMS トレイのゼロ始まり番号（`4 * unit + tray`、A1 mini は 0–3、P2S の標準 AMS は最大 0–15）。各キーの値には次を設定する。
+
+| フィールド | 内容                                                                                                                                                |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open`     | 2段階のファイル読込操作。最初は `title: "$project"` で File を開き、次に `popup: true` のメニューで Open Project を選ぶ                             |
+| `steps`    | ファイル読込後のクリック順。最初の `title` は `$job` とし、Print plate ボタンを登録する。続けて必要に応じプリンターと該当トレイの選択操作を登録する |
+| `submit`   | 最後の `Send print job` ウィンドウ。選択プリンター名、割当済み供給元、各オプションの状態、有効な Send ボタンを含めて4個以上の照合矩形を登録する     |
+
+`open`・`steps` の各項目と `submit` は `title`・`size`・`anchors`・`point` を持つ。 `size` は `[幅, 高さ]`、`anchors` は `fingerprint` の出力の `anchor` だけを並べた配列、`point` は照合矩形内の `[x, y]`。Studio の状態によって選択ボタンや割当結果の表示が変わるときは、誤った印刷先や供給元で同じ照合結果にならない領域を選ぶ。読込直後のプロジェクト名は操作UUIDで照合する。 GTK ポップアップの照合は `xwininfo -root -tree` でポップアップのウィンドウIDを確認して、`fingerprint --popup WINDOW X Y 幅 高さ` を使う。
+
+4. Studio をメイン画面に戻してから `python3 scripts/studio-print.py prepare PLAN SUPPLY OUTPUT` を実行する。`prepared` が出たら、選んだ機器・材料・設定が画面に表示されることを確認してダイアログを閉じる。 `prepare` は印刷を開始しない。画面登録・Studio/Plug-in 更新・AMS 構成変更のたびにこの確認を行う。
+5. 実機試験は、ベッドが空であること、対象機器、ノズル、スライス済み枚、外部スプール/AMSトレイを確認し、明示的な指示を受けたときに1回だけプレビューの印刷ボタンから行う。通常モードと Handy の表示、実機が選択した供給元、実機に表示された操作 UUID、開始、終了を記録する。確認結果は [Issue #1](https://github.com/hapo31/pi_wedge/issues/1) に残す。
+
+Studio モードでは登録した供給元のみが選べる。選択した機器から通信前に AMS の装填・材料・色を取得し、送信直前に再確認する。単色 PLA、標準 AMS・AMS Lite と外部スプールを対象とし、AMS HT・多色・専用オプションの変更・停止 API・転送専用 API は対象外。印刷停止は Studio または実機から行う。
+
+開始操作は SQLite の操作 UUID で直列化する。Studio には操作 UUID をジョブ名として渡し、同じ機器から一致するジョブ名またはファイル名と開始済みの状態を得た場合に `accepted` とする。GUI の送信表示だけの場合や通信断で照合できない場合は `unknown` とし、再送しない。 `unknown` は管理者が実機を確認して解決する。公式 Plug-in 内部の再試行と通常モードでの実機開始・受付照合は検証記録を参照する。
 
 ## Handyとの併用とBambu Connect
 
@@ -29,7 +84,7 @@ Printer.uploadとPrinter.startPrintは独立、PrinterServiceはUUIDのready成�
 
 PRINTER_ENABLED=falseが既定。enabled時host/serial/access codeが必須。`PRINTER_CA_FILE`にはBambu Studio公式の`resources/cert/printer.cer`など、BBL CAバンドルを指定する。プリンター証明書のCNが設定したserialと一致することも検証する。隔離LANで検証する場合のみPRINTER_INSECURE_TLS=trueを明示。タイムアウトと接続エラーは秘密を含まないエラーコードに変換。
 
-現在のプレビュー画面はUSB書き込みを提供する。以下のブラウザ印刷REST APIは互換性のため維持するが、画面のボタンからは呼ばない。AI/管理用の印刷APIはBearer + Idempotency-Key必須。LANのブラウザ印刷はトークン入力不要で、同一Origin・確認ダイアログ・Idempotency-Key必須。どちらも同じPrinterServiceを使用する。pendingをDBへ保存してから転送/送信、sequence_id対応のACKでaccepted。publish後のタイムアウト/切断はunknownにし自動再送しない。acceptedは造形完了ではない。同じキーの再呼出しは保存した結果、内容変更は409。1台の制御は直列/同時操作拒否。plate/bed leveling/AMS mappingをPrintOptionsに用意、未対応の多色スライスは保証しない。
+LANバックエンドのブラウザ印刷REST APIは互換性のため維持する。画面からの印刷はStudioモードで提供する。AI/管理用の印刷APIはBearer + Idempotency-Key必須。LANのブラウザ印刷はトークン入力不要で、同一Origin・確認ダイアログ・Idempotency-Key必須。どちらも同じPrinterServiceを使用する。pendingをDBへ保存してから転送/送信、sequence_id対応のACKでaccepted。publish後のタイムアウト/切断はunknownにし自動再送しない。acceptedは造形完了ではない。同じキーの再呼出しは保存した結果、内容変更は409。1台の制御は直列/同時操作拒否。plate/bed leveling/AMS mappingをPrintOptionsに用意、未対応の多色スライスは保証しない。
 
 ## 実機検証（未実施なら未検証と表示）
 
@@ -67,6 +122,6 @@ LANアクセスコードによる接続認証とコマンドの署名認証は�
 
 Printer.readStatusはMQTT pushallのみを送信し、AMS Lite 0番ユニットのスロット0〜3を正規化する。tray_exist_bitsから装填、tray_typeから材料、tray_colorからRGB色、tray_nowから使用中スロット/外部スプールを取得する。不明値はnull。readStatusの共有・5秒キャッシュはPrinterServiceに置き、印刷のAMS確認は新しい状態を要求する。公開APIは機器識別子・RFID・生テレメトリを返さない。
 
-プレビューはスロット1〜4表記、API amsMappingは0〜3。同一の単色スライスに使う供給元だけを選び、スライス済み材料/温度・AMS登録情報は変更しない。空/不明スロット・既知のPLA以外の材料は開始前に拒否する。供給設定と操作キーはブラウザにも送信前から保存し、結果不明時に変更して新しい要求を作らない。AMS供給UIからの実印刷・品質・供給切替は未検証。実機読取と残る受入れ確認は[検証記録 #10](https://github.com/hapo31/pi_wedge/issues/10)へ記録する。
+LANアダプターのAPI amsMappingは0〜3。StudioのA1 miniプレビューはスロット1〜4、P2SはA1〜D4表記。同一の単色スライスに使う供給元だけを選び、スライス済み材料/温度・AMS登録情報は変更しない。空/不明スロット・既知のPLA以外の材料は開始前に拒否する。供給設定と操作キーはブラウザにも送信前から保存し、結果不明時に変更して新しい要求を作らない。AMS供給UIからの実印刷・品質・供給切替は未検証。実機読取と残る受入れ確認は[検証記録 #10](https://github.com/hapo31/pi_wedge/issues/10)へ記録する。
 
 USBへの書き込み手順と実USBの確認は[USB外部ストレージ](usb-storage.md)を参照。USBへの保存成功と、プリンターによる読み込み・実印刷の結果は別に確認する。
