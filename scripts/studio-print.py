@@ -77,7 +77,7 @@ def hash_region(image, rect):
 def check(window, title, step):
     require(title == step['title'])
     image = screenshot(window, step.get('popup', False))
-    require(list(image[:2]) == step['size'])
+    require(list(image[:2]) in [step['size'], *step.get('alternateSizes', [])])
     for anchor in step['anchors']:
         require(hash_region(image, anchor['rect']) == anchor['sha256'])
     return window

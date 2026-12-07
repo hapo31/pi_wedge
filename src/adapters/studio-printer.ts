@@ -24,17 +24,23 @@ const step = z
   .object({
     title: z.string().min(1).max(150),
     size: point,
+    alternateSizes: z.array(point).min(1).max(3).optional(),
     anchors: z.array(anchor).min(1).max(12),
     point,
     popup: z.boolean().optional(),
   })
   .strict()
   .refine(
-    ({ point: [x, y], size: [width, height], anchors }) =>
-      x < width &&
-      y < height &&
-      anchors.every(
-        ({ rect: [left, top, w, h] }) => w > 0 && h > 0 && left + w <= width && top + h <= height,
+    ({ point: [x, y], size, alternateSizes, anchors, popup }) =>
+      (!alternateSizes || popup === true) &&
+      [size, ...(alternateSizes ?? [])].every(
+        ([width, height]) =>
+          x < width &&
+          y < height &&
+          anchors.every(
+            ({ rect: [left, top, w, h] }) =>
+              w > 0 && h > 0 && left + w <= width && top + h <= height,
+          ),
       ),
   )
   .refine(({ point: [x, y], anchors }) =>

@@ -48,7 +48,7 @@ python3 scripts/studio-print.py fingerprint X Y 幅 高さ
 | `steps`    | ファイル読込後のクリック順。最初の `title` は `$job` とし、Print plate ボタンを登録する。続けて必要に応じプリンターと該当トレイの選択操作を登録する |
 | `submit`   | 最後の `Send print job` ウィンドウ。選択プリンター名、割当済み供給元、各オプションの状態、有効な Send ボタンを含めて4個以上の照合矩形を登録する     |
 
-`open`・`steps` の各項目と `submit` は `title`・`size`・`anchors`・`point` を持つ。 `size` は `[幅, 高さ]`、`anchors` は `fingerprint` の出力の `anchor` だけを並べた配列、`point` は照合矩形内の `[x, y]`。Studio の状態によって選択ボタンや割当結果の表示が変わるときは、誤った印刷先や供給元で同じ照合結果にならない領域を選ぶ。読込直後のプロジェクト名は操作UUIDで照合する。 GTK ポップアップの照合は `xwininfo -root -tree` でポップアップのウィンドウIDを確認して、`fingerprint --popup WINDOW X Y 幅 高さ` を使う。
+`open`・`steps` の各項目と `submit` は `title`・`size`・`anchors`・`point` を持つ。 `size` は `[幅, 高さ]`、`anchors` は `fingerprint` の出力の `anchor` だけを並べた配列、`point` は照合矩形内の `[x, y]`。Studio の状態によって選択ボタンや割当結果の表示が変わるときは、誤った印刷先や供給元で同じ照合結果にならない領域を選ぶ。読込直後のプロジェクト名は操作UUIDで照合する。 GTK ポップアップの照合は `xwininfo -root -tree` でポップアップのウィンドウIDを確認して、`fingerprint --popup WINDOW X Y 幅 高さ` を使う。 ポップアップの寸法が複数になる場合は、全寸法で同じ照合矩形が使えることを確認し、`alternateSizes` に追加の寸法を登録できる。
 
 4. Studio をメイン画面に戻してから `python3 scripts/studio-print.py prepare PLAN SUPPLY OUTPUT` を実行する。`prepared` が出たら、選んだ機器・材料・設定が画面に表示されることを確認してダイアログを閉じる。 `prepare` は印刷を開始しない。画面登録・Studio/Plug-in 更新・AMS 構成変更のたびにこの確認を行う。
 5. 実機試験は、ベッドが空であること、対象機器、ノズル、スライス済み枚、外部スプール/AMSトレイを確認し、明示的な指示を受けたときに1回だけプレビューの印刷ボタンから行う。通常モードと Handy の表示、実機が選択した供給元、実機に表示された操作 UUID、開始、終了を記録する。確認結果は [Issue #1](https://github.com/hapo31/pi_wedge/issues/1) に残す。
