@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ExternalStorageDevice } from '../../src/domain/external-storage.js';
 import { errorMessage, fetchPreview } from './api.js';
@@ -8,11 +9,15 @@ export function ExternalStoragePanel({
   available,
   disabled,
   onBusy,
+  printActions,
+  printStatus,
 }: {
   uuid: string;
   available: boolean;
   disabled: boolean;
   onBusy: (busy: boolean) => void;
+  printActions?: ReactNode;
+  printStatus?: string;
 }) {
   const [selectedId, setSelectedId] = useState('');
   const [message, setMessage] = useState('');
@@ -96,13 +101,18 @@ export function ExternalStoragePanel({
         ))}
       </select>
       {!available && <p>書き込みには .gcode.3mf が必要です。</p>}
-      <button
-        className="export-button"
-        disabled={!available || disabled || busy || devices.isFetching || !selected?.writable}
-        onClick={() => void write()}
-      >
-        {busy ? '書き込み中…' : '書き込む'}
-      </button>
+      <div className="export-actions" role="group" aria-label="出力操作">
+        <button
+          type="button"
+          className="export-button"
+          disabled={!available || disabled || busy || devices.isFetching || !selected?.writable}
+          onClick={() => void write()}
+        >
+          {busy ? '書き込み中…' : '書き込む'}
+        </button>
+        {printActions}
+      </div>
+      {printStatus && <p role="status">{printStatus}</p>}
       {(writeError || devices.error) && (
         <p className="error" role="alert">
           {writeError || errorMessage(devices.error)}

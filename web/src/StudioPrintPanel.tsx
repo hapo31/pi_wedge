@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, errorMessage, fetchPreview } from './api.js';
 import type { BrowserPrintSettings, Operation, PreviewData } from './api.js';
@@ -30,10 +31,12 @@ export function StudioPrintPanel({
   data,
   disabled,
   onBusy,
+  renderStorage,
 }: {
   data: PreviewData;
   disabled: boolean;
   onBusy: (busy: boolean) => void;
+  renderStorage: (printActions: ReactNode, printStatus: string) => ReactNode;
 }) {
   const { plateId, previewId, plate, displayName } = data;
   const targets = data.printTargets ?? [];
@@ -96,48 +99,15 @@ export function StudioPrintPanel({
         ...(slot !== null ? { amsMapping: [slot] } : {}),
       },
       [
-        'Bambu Studioで印刷を開始しますか？',
+        '印刷を開始しますか？',
         displayName + ' · プレート ' + plate,
         target.name + ' · ' + supply,
       ].join('\n'),
     );
   }
 
-  return (
-    <section className="machine-card" aria-label="Bambu Studioで印刷">
-      <label htmlFor="studio-printer">印刷先</label>
-      <select
-        id="studio-printer"
-        value={target?.id ?? ''}
-        disabled={locked}
-        onChange={(event) => {
-          setDestination(event.target.value);
-          setSlot(null);
-        }}
-      >
-        <option value="" disabled>
-          プリンターを選択
-        </option>
-        {targets.map((printer) => (
-          <option value={printer.id} key={printer.id}>
-            {printer.name}
-          </option>
-        ))}
-      </select>
-      {target && (
-        <AmsSettings
-          status={status}
-          loading={printer.isFetching}
-          error={printer.error ? errorMessage(printer.error) : ''}
-          selected={slot}
-          disabled={locked}
-          lite={lite}
-          supportedSlots={target.amsSlots}
-          externalSpool={target.externalSpool}
-          onSelect={setSlot}
-          onRefresh={() => void printer.refetch()}
-        />
-      )}
+  const printActions = (
+    <>
       {unresolved && (
         <button
           type="button"
@@ -156,21 +126,56 @@ export function StudioPrintPanel({
       {(!unresolved || state.missing) && (
         <button
           type="button"
+          className="export-button"
           disabled={
-            disabled ||
-            state.busy ||
-            !target ||
-            !supplyReady ||
-            !status ||
-            printer.isFetching ||
-            (unresolved && !state.missing)
+            disabled || state.busy || !target || !supplyReady || !status || printer.isFetching
           }
           onClick={start}
         >
-          {state.missing ? '同じ印刷要求を再送' : 'Bambu Studioで印刷'}
+          {state.missing ? '同じ印刷要求を再送' : '印刷開始'}
         </button>
       )}
-      {state.message && <p role="status">{state.message}</p>}
-    </section>
+    </>
+  );
+
+  return (
+    <>
+      <section className="machine-card" aria-label="印刷設定">
+        <label htmlFor="studio-printer">印刷先</label>
+        <select
+          id="studio-printer"
+          value={target?.id ?? ''}
+          disabled={locked}
+          onChange={(event) => {
+            setDestination(event.target.value);
+            setSlot(null);
+          }}
+        >
+          <option value="" disabled>
+            プリンターを選択
+          </option>
+          {targets.map((printer) => (
+            <option value={printer.id} key={printer.id}>
+              {printer.name}
+            </option>
+          ))}
+        </select>
+        {target && (
+          <AmsSettings
+            status={status}
+            loading={printer.isFetching}
+            error={printer.error ? errorMessage(printer.error) : ''}
+            selected={slot}
+            disabled={locked}
+            lite={lite}
+            supportedSlots={target.amsSlots}
+            externalSpool={target.externalSpool}
+            onSelect={setSlot}
+            onRefresh={() => void printer.refetch()}
+          />
+        )}
+      </section>
+      {renderStorage(printActions, state.message)}
+    </>
   );
 }

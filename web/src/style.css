@@ -356,6 +356,16 @@ input[type='range'] {
   color: #8ea2b6;
   line-height: 1.8;
 }
+.export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.export-actions > button {
+  flex: 1 1 auto;
+  width: auto;
+  white-space: nowrap;
+}
 .export-button {
   background: #4bd5bc;
   color: #0b2926;

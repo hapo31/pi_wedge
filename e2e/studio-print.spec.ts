@@ -101,7 +101,16 @@ test('confirms the Studio destination and AMS tray, then looks up an uncertain o
   await expect(page.getByRole('button', { name: 'AMS B3' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'AMS A1' })).toHaveCount(0);
   await page.getByRole('button', { name: 'AMS B2' }).click();
-  const print = page.getByRole('button', { name: 'Bambu Studioで印刷', exact: true });
+  const outputActions = page.getByRole('group', { name: '出力操作' });
+  const write = outputActions.getByRole('button', { name: '書き込む', exact: true });
+  const print = outputActions.getByRole('button', { name: '印刷開始', exact: true });
+  await expect(write).toBeVisible();
+  await expect(print).toBeEnabled();
+  const [writePosition, printPosition] = await Promise.all([
+    write.boundingBox(),
+    print.boundingBox(),
+  ]);
+  expect(writePosition?.y).toBe(printPosition?.y);
   page.once('dialog', async (dialog) => {
     expect(dialog.message()).toContain('P2S 2 · AMS B2 · PLA · #224466');
     expect(dialog.message()).toContain('プレート 2');

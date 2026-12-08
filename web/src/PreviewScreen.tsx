@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 const Viewer = lazy(() => import('./Viewer.js').then((module) => ({ default: module.Viewer })));
 import type { PrinterProfile } from '../../src/domain/printers.js';
 import { getRouteApi, Link, useParams, useNavigate } from '@tanstack/react-router';
@@ -124,6 +125,18 @@ export function PreviewScreen() {
       setDownloadError(errorMessage(e));
     }
   }
+  function renderStorage(printActions?: ReactNode, printStatus?: string) {
+    return (
+      <ExternalStoragePanel
+        uuid={uuid}
+        available={file?.format === 'gcode.3mf'}
+        disabled={!file || reslicing || printing}
+        onBusy={setWriting}
+        printActions={printActions}
+        printStatus={printStatus}
+      />
+    );
+  }
   return (
     <>
       <div className="model-area">
@@ -219,20 +232,17 @@ export function PreviewScreen() {
           )}
           <small>0.4 mm ノズル · Generic PLA</small>
         </div>
-        {data?.printerEnabled && !!data.printTargets?.length && (
+        {data?.printerEnabled && !!data.printTargets?.length ? (
           <StudioPrintPanel
             key={data.previewId}
             data={data}
             disabled={reslicing || writing}
             onBusy={setPrinting}
+            renderStorage={renderStorage}
           />
+        ) : (
+          renderStorage()
         )}
-        <ExternalStoragePanel
-          uuid={uuid}
-          available={file?.format === 'gcode.3mf'}
-          disabled={!file || reslicing || printing}
-          onBusy={setWriting}
-        />
         {file && (
           <button className="secondary" onClick={() => void download()}>
             ダウンロード
