@@ -499,6 +499,34 @@ input[type='range'] {
   }
 }
 
+.print-dialog {
+  width: min(420px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 22px;
+  border: 1px solid #344657;
+  border-radius: 10px;
+  background: #121c28;
+  color: #dfe8ef;
+}
+.print-dialog::backdrop {
+  background: #0b121bbf;
+}
+.print-dialog h2 {
+  margin: 0;
+  font-size: 19px;
+}
+.print-dialog-plate {
+  margin: 9px 0 0;
+  color: #a3b3c2;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.print-dialog > .export-actions {
+  justify-content: flex-end;
+}
+.print-dialog > .export-actions > button {
+  flex: 0 1 auto;
+}
 .ams-panel {
   margin-bottom: 20px;
 }

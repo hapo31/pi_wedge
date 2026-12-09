@@ -447,7 +447,7 @@ export function registerPreviewRoutes(
       security: [],
       summary: 'Read AMS state for a ready LAN preview',
       description:
-        'Trusted LAN, ready slice UUID required. In Studio mode, printerId selects a configured destination of the same sliced profile. Returns bounded printer state and AMS trays. The snapshot may be cached for five seconds. Read-only.',
+        'Trusted LAN, ready slice UUID required. In Studio mode, printerId selects a configured destination of the same sliced profile and requests a fresh snapshot. LAN mode may use a snapshot cached for five seconds. Returns bounded printer state and AMS trays. Read-only.',
       request: {
         params,
         query: z.object({ previewId: Uuid.optional(), printerId: PrinterId.optional() }).strict(),
@@ -466,7 +466,8 @@ export function registerPreviewRoutes(
       const { selected } = await preview.selection(c.req.valid('param').uuid, previewId);
       if (!services.config.PRINTER_ENABLED)
         throw new AppError('printer_disabled', 'Printer is not configured', 503);
-      if (printerId || services.config.PRINTER_BACKEND === 'studio') {
+      const studio = services.config.PRINTER_BACKEND === 'studio';
+      if (printerId || studio) {
         const file = services.files.ready(selected.fileId);
         if (file.format !== 'gcode.3mf' || !file.sourceModelId)
           throw new AppError('wrong_kind', 'Printer status requires a printable slice', 409);
@@ -475,7 +476,7 @@ export function registerPreviewRoutes(
           file.sliceOptions?.printerProfile ?? 'a1-mini-0.4',
         );
       }
-      return c.json(await services.printer.status(false, printerId), 200);
+      return c.json(await services.printer.status(studio, printerId), 200);
     },
   );
   app.use('/preview/:uuid/print', async (c, next) => {

@@ -7,7 +7,6 @@ export function AmsSettings({
   loading,
   error,
   selected,
-  disabled,
   lite,
   supportedSlots,
   externalSpool,
@@ -18,7 +17,6 @@ export function AmsSettings({
   loading: boolean;
   error: string;
   selected: number | null;
-  disabled: boolean;
   lite: boolean;
   supportedSlots: number[];
   externalSpool: boolean;
@@ -36,16 +34,15 @@ export function AmsSettings({
     <section className="ams-panel" aria-label="AMS設定">
       <div className="ams-heading">
         <strong>フィラメント供給</strong>
-        <button
-          type="button"
-          className="secondary"
-          onClick={onRefresh}
-          disabled={loading || disabled}
-        >
-          {loading ? '取得中…' : '更新'}
+        <button type="button" className="secondary" onClick={onRefresh} disabled={loading}>
+          更新
         </button>
       </div>
-      {error ? (
+      {loading ? (
+        <p className="ams-state" role="status">
+          AMSの状態を取得中…
+        </p>
+      ) : error ? (
         <p className="ams-error" role="alert">
           {error}
         </p>
@@ -81,28 +78,30 @@ export function AmsSettings({
               : '供給元未取得'}
         </p>
       )}
-      <div className="supply-options">
-        <label>
-          <input
-            type="radio"
-            name="supply"
-            checked={externalSpool && selected === null}
-            onChange={() => onSelect(null)}
-            disabled={disabled || !externalSpool}
-          />
-          外部スプール
-        </label>
-        <label>
-          <input
-            type="radio"
-            name="supply"
-            checked={selected !== null}
-            onChange={() => onSelect(available[0]?.slot ?? null)}
-            disabled={disabled || !available.length}
-          />
-          {lite ? 'AMS Lite' : 'AMS'}
-        </label>
-      </div>
+      {status && (
+        <div className="supply-options">
+          <label>
+            <input
+              type="radio"
+              name="supply"
+              checked={externalSpool && selected === null}
+              onChange={() => onSelect(null)}
+              disabled={!externalSpool}
+            />
+            外部スプール
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="supply"
+              checked={selected !== null}
+              onChange={() => onSelect(available[0]?.slot ?? null)}
+              disabled={status.amsConnected !== true || !available.length}
+            />
+            {lite ? 'AMS Lite' : 'AMS'}
+          </label>
+        </div>
+      )}
       {status?.amsConnected === true && (
         <div className="ams-slots">
           {status.slots.map((s) => (
@@ -112,7 +111,7 @@ export function AmsSettings({
               key={s.slot}
               aria-label={`AMS ${slotLabel(s.slot, lite)}`}
               aria-pressed={selected === s.slot}
-              disabled={disabled || !available.some((tray) => tray.slot === s.slot)}
+              disabled={!available.some((tray) => tray.slot === s.slot)}
               onClick={() => onSelect(s.slot)}
             >
               <span className="slot-title">

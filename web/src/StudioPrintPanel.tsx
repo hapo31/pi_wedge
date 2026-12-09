@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, errorMessage, fetchPreview } from './api.js';
@@ -43,6 +43,8 @@ export function StudioPrintPanel({
   const [destination, setDestination] = useState(targets.length === 1 ? targets[0]!.id : '');
   const [slot, setSlot] = useState<number | null>(null);
   const [state, setState] = useState<PrintState>(initial);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
   const target = targets.find((printer) => printer.id === destination);
   const lite = target?.profile === 'a1-mini-0.4';
   const search = '?previewId=' + encodeURIComponent(previewId);
@@ -52,7 +54,7 @@ export function StudioPrintPanel({
       new PrintController(
         (_id, key, options) => sendPrint(printPath + search, key, options),
         setState,
-        (_options, message) => window.confirm(message),
+        () => dialog.current?.open === true,
       ),
     [printPath, search],
   );
@@ -65,45 +67,38 @@ export function StudioPrintPanel({
     onBusy(state.busy);
     return () => onBusy(false);
   }, [state.busy, onBusy]);
-  const printer = useQuery({
-    ...printerStatusOptions(plateId, previewId, destination),
-    enabled: !!target,
-  });
-  const status = printer.isError ? null : (printer.data ?? null);
-  const tray = status?.slots.find((entry) => entry.slot === slot);
   const unresolved =
     !!state.key && (!state.operation || ['pending', 'unknown'].includes(state.operation.state));
-  const locked = disabled || state.busy || unresolved;
+  const retry = unresolved && state.missing === true;
+  const printer = useQuery({
+    ...printerStatusOptions(plateId, previewId, destination),
+    enabled: dialogOpen && !!target && !unresolved,
+  });
+  const status = printer.isError || printer.isFetching ? null : (printer.data ?? null);
+  const tray = status?.slots.find((entry) => entry.slot === slot);
   const supplyReady =
     slot === null
       ? target?.externalSpool
-      : target?.amsSlots.includes(slot) &&
+      : status?.amsConnected === true &&
+        target?.amsSlots.includes(slot) &&
         tray?.present === true &&
         tray.material?.toUpperCase() === 'PLA';
+  const canSubmit = !disabled && !state.busy && !!target && (retry || (!!status && supplyReady));
 
-  function start() {
-    if (!target || disabled || !supplyReady) return;
-    const supply =
-      slot === null
-        ? '外部スプール'
-        : 'AMS ' +
-          slotLabel(slot, lite) +
-          ' · ' +
-          (tray?.material ?? 'PLA') +
-          (tray?.color ? ' · ' + tray.color : '');
-    void controller.start(
-      previewId,
-      {
-        printerId: target.id,
-        useAms: slot !== null,
-        ...(slot !== null ? { amsMapping: [slot] } : {}),
-      },
-      [
-        '印刷を開始しますか？',
-        displayName + ' · プレート ' + plate,
-        target.name + ' · ' + supply,
-      ].join('\n'),
-    );
+  function openDialog() {
+    if (!retry) setSlot(null);
+    dialog.current?.showModal();
+    setDialogOpen(true);
+  }
+
+  function confirmPrint() {
+    if (!target || !canSubmit || !dialog.current?.open) return;
+    void controller.start(previewId, {
+      printerId: target.id,
+      useAms: slot !== null,
+      ...(slot !== null ? { amsMapping: [slot] } : {}),
+    });
+    dialog.current.close();
   }
 
   const printActions = (
@@ -123,16 +118,14 @@ export function StudioPrintPanel({
           結果を確認
         </button>
       )}
-      {(!unresolved || state.missing) && (
+      {(!unresolved || retry) && (
         <button
           type="button"
           className="export-button"
-          disabled={
-            disabled || state.busy || !target || !supplyReady || !status || printer.isFetching
-          }
-          onClick={start}
+          disabled={disabled || state.busy}
+          onClick={openDialog}
         >
-          {state.missing ? '同じ印刷要求を再送' : '印刷開始'}
+          {retry ? '同じ印刷要求を再送' : '印刷開始'}
         </button>
       )}
     </>
@@ -140,42 +133,72 @@ export function StudioPrintPanel({
 
   return (
     <>
-      <section className="machine-card" aria-label="印刷設定">
-        <label htmlFor="studio-printer">印刷先</label>
-        <select
-          id="studio-printer"
-          value={target?.id ?? ''}
-          disabled={locked}
-          onChange={(event) => {
-            setDestination(event.target.value);
-            setSlot(null);
-          }}
-        >
-          <option value="" disabled>
-            プリンターを選択
-          </option>
-          {targets.map((printer) => (
-            <option value={printer.id} key={printer.id}>
-              {printer.name}
+      {renderStorage(printActions, state.message)}
+      <dialog
+        ref={dialog}
+        className="print-dialog"
+        aria-labelledby="studio-print-title"
+        onClose={() => setDialogOpen(false)}
+      >
+        <h2 id="studio-print-title">{retry ? '印刷要求を再送' : '印刷の確認'}</h2>
+        <p className="print-dialog-plate">
+          {displayName} · プレート {plate}
+        </p>
+        <div className="machine-card">
+          <label htmlFor="studio-printer">印刷先</label>
+          <select
+            id="studio-printer"
+            value={target?.id ?? ''}
+            disabled={retry}
+            onChange={(event) => {
+              setDestination(event.target.value);
+              setSlot(null);
+            }}
+          >
+            <option value="" disabled>
+              プリンターを選択
             </option>
-          ))}
-        </select>
-        {target && (
+            {targets.map((printer) => (
+              <option value={printer.id} key={printer.id}>
+                {printer.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        {retry ? (
+          <p>{slot === null ? '外部スプール' : 'AMS ' + slotLabel(slot, lite)}</p>
+        ) : target && dialogOpen ? (
           <AmsSettings
             status={status}
             loading={printer.isFetching}
             error={printer.error ? errorMessage(printer.error) : ''}
             selected={slot}
-            disabled={locked}
             lite={lite}
             supportedSlots={target.amsSlots}
             externalSpool={target.externalSpool}
             onSelect={setSlot}
             onRefresh={() => void printer.refetch()}
           />
-        )}
-      </section>
-      {renderStorage(printActions, state.message)}
+        ) : null}
+        <div className="export-actions">
+          <button
+            type="button"
+            className="secondary"
+            autoFocus
+            onClick={() => dialog.current?.close()}
+          >
+            キャンセル
+          </button>
+          <button
+            type="button"
+            className="export-button"
+            disabled={!canSubmit}
+            onClick={confirmPrint}
+          >
+            {retry ? '再送' : '印刷'}
+          </button>
+        </div>
+      </dialog>
     </>
   );
 }

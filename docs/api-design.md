@@ -64,7 +64,7 @@ ACKは同一sequence_idと結果で照合し、commandが省略された応答�
 
 ### Studioモード
 
-Studio モードの状態取得は printerId クエリ、印刷は options.printerId（ブラウザ本文では printerId）で印刷先を選ぶ。公開プレビューの状態取得はスライスと同じ機種に限る。例は {"printerId":"workshop-p2s","useAms":true,"amsMapping":[5]}。AMS の番号は 4 × ユニット番号 + トレイ番号で、外部スプールは useAms:false とする。印刷には 1 枚の単色 PLA スライスを送る。
+Studio モードの状態取得は printerId クエリ、印刷は options.printerId（ブラウザ本文では printerId）で印刷先を選ぶ。公開プレビューの状態取得はスライスと同じ機種に限る。「印刷開始」で確認ダイアログを開いてから、選択した印刷先の最新状態を取得する。例は {"printerId":"workshop-p2s","useAms":true,"amsMapping":[5]}。AMS の番号は 4 × ユニット番号 + トレイ番号で、外部スプールは useAms:false とする。印刷には 1 枚の単色 PLA スライスを送る。
 
 Studio モードの印刷結果は、受付を対象機器のテレメトリで操作 UUID と照合できた場合に accepted、送信後に照合できない場合に unknown とする。GET /preview/{uuid}/print/{operationId} は操作の成果物と選択枚が一致する場合にだけ記録を返す。実機確認後の管理者 resolve の結果も反映する。Studio は転送専用 API、停止 API、既定以外の印刷オプションに 409 printer_operation_unsupported を返す。未登録の供給元は studio_supply_unsupported。画面の一致を確認できない時は studio_preparation_failed を返す。設定は[Studioバックエンド](printer.md#bambu-studioバックエンド)を参照。
 
@@ -118,7 +118,7 @@ curl -H "Authorization: Bearer $TOKEN" "$PI_WEDGE_URL/api/printer/operations/$OP
 
 ## AMS供給設定
 
-`GET /api/printer/status` はBearer必須。`GET /preview/{uuid}/printer`はreadyスライスUUIDに限定したLANブラウザ用。MQTT pushallから`observedAt`、`gcodeState`、`amsConnected`、`currentSlot`、`externalSpoolActive`、最大4スロットの材料/色/装填/使用中/残量を返す。unknownはnull、残量はプリンターの報告値。機器識別子・RFID・生データは返さない。読取をまとめ、成功値を最大5秒キャッシュする。接続不可は502で古い成功値に置き換えない。
+`GET /api/printer/status` はBearer必須。`GET /preview/{uuid}/printer`はreadyスライスUUIDに限定したLANブラウザ用。MQTT pushallから`observedAt`、`gcodeState`、`amsConnected`、`currentSlot`、`externalSpoolActive`、最大4スロットの材料/色/装填/使用中/残量を返す。unknownはnull、残量はプリンターの報告値。機器識別子・RFID・生データは返さない。進行中の読取は同じ印刷先で共有する。Studioモードのブラウザ用GETは新しい状態を要求し、他の状態取得は成功値を最大5秒利用する。接続不可は502で古い成功値に置き換えない。
 
 ブラウザの設定例は`{"useAms":true,"amsMapping":[0]}`（画面のスロット1）。外部スプールは`{"useAms":false}`または従来の空本文。AMS Lite単色スライスの0〜3だけを許可し、useAmsとmappingの対応を検証する。設定でスライス済み温度・材料やAMS側の登録情報は書き換えない。新しい開始要求はアップロード前にAMS状態を再取得し、装填が確認できないスロットと既知のPLA以外の材料を拒否する。同一キーの再照会は状態取得や機器送信を行わない。
 

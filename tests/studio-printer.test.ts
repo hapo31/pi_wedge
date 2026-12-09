@@ -62,14 +62,19 @@ it('exposes compatible destinations, reads the selected printer and persists a s
       printTargets: [info, { ...info, id: 'p2s-farm', name: 'Farm P2S' }],
     });
     expect(Object.keys(metadata.printTargets[0])).toEqual(Object.keys(info));
+    expect(studio.readStatus).not.toHaveBeenCalled();
     expect((await app.request(start + '/printer?printerId=mini')).status).toBe(409);
-    const status = await (await app.request(start + '/printer?printerId=p2s-workshop')).json();
+    const statusPath = start + '/printer?printerId=p2s-workshop';
+    const status = await (await app.request(statusPath)).json();
     expect(status.slots.find(({ slot }: { slot: number }) => slot === 5)).toMatchObject({
       material: 'PLA',
       color: '#112233',
       present: true,
     });
     expect(JSON.stringify(status)).not.toContain('rfid');
+    // Opening the print dialog again must not reuse the earlier snapshot.
+    expect((await app.request(statusPath)).status).toBe(200);
+    expect(studio.readStatus).toHaveBeenCalledTimes(2);
     expect(second.readStatus).not.toHaveBeenCalled();
     const key = randomUUID();
     const options = { printerId: info.id, useAms: true, amsMapping: [5] };
