@@ -11,6 +11,8 @@
 3. サーバー専用ユーザーから読み取れる権限（例 `0600`）で下記のプリンター一覧を保存する。パスは一覧ファイルを基準に解決する。 `caFile` には公式のプリンター CA を指定し、機器シリアルと証明書を照合する。`id` と `name` には機器シリアル・IP・アクセスコードを含めない。 `id`・`name`・`profile`・登録済み供給元は対象プレビューに表示される。
 4. 下記の手順でプリンターと供給元ごとの画面を登録する。 `PRINTER_ENABLED=true`、`PRINTER_BACKEND=studio`、`STUDIO_PRINTERS_FILE`、`STUDIO_DISPLAY`、`STUDIO_XAUTHORITY` を設定して pi_wedge を起動する。 `STUDIO_XAUTHORITY` は絶対パス。systemd 等の既存サービスから使う場合は、指定ディスプレイのソケットと Xauthority へアクセスできる構成で起動する。
 
+Studio サービスの通信を IP 許可リストで制限する場合、ログインと機器同期に使う接続先に加えて、クラウド印刷のストレージ宛先も許可する。Bambu が AWS S3 の `us-west-2` を使う構成では、[AWS 公式の IP 範囲 JSON](https://ip-ranges.amazonaws.com/ip-ranges.json) の `prefixes` と `ipv6_prefixes` から `service=S3` かつ `region=us-west-2` の CIDR を取得する。ストレージの DNS が返すアドレスと突き合わせ、プリンターへの直接 LAN 通信の遮断を保つ。制限下のストレージ宛て HTTPS HEAD で TLS 検証と HTTP 応答を確認する。認証なしの HTTP 403 は疎通の確認に使える。結果は実際のファイル転送・印刷受付と区別する。 [調査記録 #1](https://github.com/hapo31/pi_wedge/issues/1#issuecomment-7543574669)
+
 ```json
 [
   {
