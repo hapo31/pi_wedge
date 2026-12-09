@@ -60,6 +60,9 @@ export class OrcaSlicerAdapter implements Slicer {
       curr_bed_type: 'Textured PEI Plate',
       enable_arc_fitting: '0',
     };
+    if (options.settings.brim !== undefined)
+      overrides.brim_type = options.settings.brim ? 'auto_brim' : 'no_brim';
+    if (options.settings.brim === false) overrides.brim_width = '0';
     if (options.settings.wallLoops !== undefined)
       overrides.wall_loops = String(options.settings.wallLoops);
     if (options.settings.topShellLayers !== undefined)

@@ -77,8 +77,9 @@ describe('Orca and FreeCAD boundaries (fake runner, no hardware claim)', () => {
           nozzle_diameter: ['0.4'],
         }),
       );
-      await writeFile(join(dir, 'process.json'), '{}');
+      await writeFile(join(dir, 'process.json'), '{"brim_type":"auto_brim","brim_width":"5"}');
       await writeFile(join(dir, 'filament.json'), '{}');
+      const workDir = await temp();
       const runner = {
         run: vi.fn(async (command: string, args: string[], cwd: string) => {
           if (command !== '/trusted/orca') return new ProcessRunner(10000).run(command, args, cwd);
@@ -100,10 +101,11 @@ describe('Orca and FreeCAD boundaries (fake runner, no hardware claim)', () => {
         ORCA_BIN: '/trusted/orca',
       });
       const result = await new OrcaSlicerAdapter(runner, config).slice(
-        { id: randomUUID(), path: join(dir, 'model.stl'), format: 'stl', workDir: dir },
+        { id: randomUUID(), path: join(workDir, 'model.stl'), format: 'stl', workDir },
         (await import('../src/domain/schemas.js')).SliceOptionsSchema.parse({
           printerProfile,
           infillDensity: 25,
+          settings: { brim: false },
         }),
       );
       expect(result.estimatedSeconds).toBe(62);
@@ -111,8 +113,16 @@ describe('Orca and FreeCAD boundaries (fake runner, no hardware claim)', () => {
       expect(runner.run).toHaveBeenCalledWith(
         '/trusted/orca',
         expect.arrayContaining(['--slice', '1', '--load-settings', '--load-filaments']),
-        dir,
+        workDir,
       );
+      expect(JSON.parse(await readFile(join(workDir, 'process.json'), 'utf8'))).toMatchObject({
+        brim_type: 'no_brim',
+        brim_width: '0',
+      });
+      expect(JSON.parse(await readFile(join(dir, 'process.json'), 'utf8'))).toMatchObject({
+        brim_type: 'auto_brim',
+        brim_width: '5',
+      });
     },
   );
   it.each(['a1-mini-0.4', 'p2s-0.4'] as const)(

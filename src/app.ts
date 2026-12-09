@@ -459,7 +459,12 @@ export function createApp(services?: Services & { ready?: boolean }) {
                 example: {
                   fileId: exampleId,
                   name: '収納ケースのふた',
-                  options: { layerHeight: 0.2, infillDensity: 15, support: false },
+                  options: {
+                    layerHeight: 0.2,
+                    infillDensity: 15,
+                    support: false,
+                    settings: { brim: false },
+                  },
                 },
               },
               'multipart/form-data': { schema: SliceMultipart },

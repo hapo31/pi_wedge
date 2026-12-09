@@ -55,6 +55,10 @@ export const SliceOptionsSchema = z
       .default({ linearDeflection: 0.1, angularDeflection: 0.5 }),
     settings: z
       .object({
+        brim: z
+          .boolean()
+          .optional()
+          .openapi({ description: 'Set false to disable brim or true to use automatic brim.' }),
         wallLoops: z.number().int().min(1).max(10).optional(),
         topShellLayers: z.number().int().min(0).max(20).optional(),
         bottomShellLayers: z.number().int().min(0).max(20).optional(),

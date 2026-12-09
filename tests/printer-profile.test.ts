@@ -10,7 +10,10 @@ async function context() {
   const c = await setup();
   contexts.push(c);
   const model = await c.files.upload(new File([MODEL], 'model.stl'));
-  const job = c.jobs.create(model.id, SliceOptionsSchema.parse({ infillDensity: 25 }));
+  const job = c.jobs.create(
+    model.id,
+    SliceOptionsSchema.parse({ infillDensity: 25, settings: { brim: false } }),
+  );
   await c.jobs.idle();
   return { c, model, id: c.jobs.get(job.id).resultFileId! };
 }
@@ -32,7 +35,11 @@ it('reslices the stored model with P2S settings, retains options and prevents A1
   expect(done).not.toHaveProperty('options');
   expect(done).not.toHaveProperty('modelId');
   const result = c.files.ready(done.resultFileId);
-  expect(result.sliceOptions).toMatchObject({ printerProfile: 'p2s-0.4', infillDensity: 25 });
+  expect(result.sliceOptions).toMatchObject({
+    printerProfile: 'p2s-0.4',
+    infillDensity: 25,
+    settings: { brim: false },
+  });
   expect(await (await c.app.request(`/preview/${result.id}/data`)).json()).toMatchObject({
     printerProfile: 'p2s-0.4',
     printerEnabled: false,
@@ -101,6 +108,9 @@ it('bounds browser reslicing and requires same origin and an explicit allowliste
     'a1-mini-0.4',
     'p2s-0.4',
   ]);
+  expect(spec.components.schemas.SliceOptions.properties.settings.properties.brim.type).toBe(
+    'boolean',
+  );
   expect(spec.paths['/preview/{uuid}/slices'].post.security).toEqual([]);
   expect(spec.paths['/preview/{uuid}/slices'].post.responses['403']).toBeDefined();
   expect(
