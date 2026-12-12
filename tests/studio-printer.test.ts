@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
-import { BambuStudioPrinter } from '../src/adapters/studio-printer.js';
+import { BambuStudioPrinter, studioPrinters } from '../src/adapters/studio-printer.js';
+import { CommandError, ProcessRunner } from '../src/adapters/command.js';
 import { parsePrinterStatus } from '../src/adapters/printer-status.js';
 import { PrinterService } from '../src/services/printer.js';
 import { PrintOptionsSchema, SliceOptionsSchema } from '../src/domain/schemas.js';
@@ -19,6 +21,81 @@ const report = {
     ],
   },
 };
+
+it('checks the X11 driver with synthetic dialogs and mocked input', async () => {
+  await new ProcessRunner(5000).run(
+    '/usr/bin/python3',
+    ['-B', 'tests/studio-driver.py'],
+    process.cwd(),
+  );
+});
+
+it('validates AMS layout shifts and requires distinct slots on the same dialog', async () => {
+  const c = await setup();
+  try {
+    const config = {
+      ...c.config,
+      PRINTER_ENABLED: true,
+      PRINTER_BACKEND: 'studio' as const,
+      STUDIO_XAUTHORITY: '/test',
+      STUDIO_PRINTERS_FILE: join(c.dir, 'printers.json'),
+    };
+    await writeFile(
+      config.STUDIO_PRINTERS_FILE,
+      JSON.stringify([
+        {
+          id: 'p2s',
+          name: 'P2S',
+          profile: 'p2s-0.4',
+          host: 'localhost',
+          serial: 'test',
+          accessCode: 'test',
+          caFile: 'test',
+          planFile: 'plan.json',
+        },
+      ]),
+    );
+    const anchor = (x: number, y: number, char: string) => ({
+      rect: [x, y, 10, 10],
+      sha256: char.repeat(64),
+    });
+    const step = (title: string, popup = false) => ({
+      title,
+      popup,
+      point: [10, 20],
+      size: [200, 200],
+      anchors: [anchor(10, 20, 'a')],
+    });
+    const workflow = (char: string) => ({
+      open: [step('$project'), step('menu', true)],
+      steps: [step('$job'), step('Send print job'), step('popup', true)],
+      submit: {
+        ...step('Send print job'),
+        point: [180, 180],
+        anchors: [
+          anchor(20, 0, 'a'),
+          anchor(10, 20, char),
+          anchor(30, 30, 'b'),
+          anchor(180, 180, 'c'),
+        ],
+      },
+      amsDialog: { printerAnchor: 0, slotAnchor: 1, offsets: [[6, 12]] },
+    });
+    const load = async (second: ReturnType<typeof workflow>) => {
+      await writeFile(join(c.dir, 'plan.json'), JSON.stringify({ 0: workflow('a'), 3: second }));
+      return studioPrinters(config);
+    };
+    await expect(load(workflow('d'))).resolves.toMatchObject([{ amsSlots: [0, 3] }]);
+    await expect(load(workflow('a'))).rejects.toThrow('Invalid Studio');
+    for (const offsets of [[[0, 0]], [[-1, 12]], [[6, 33]], [[6, 11]]]) {
+      const bad = workflow('d');
+      bad.amsDialog.offsets = offsets;
+      await expect(load(bad)).rejects.toThrow('Invalid Studio');
+    }
+  } finally {
+    await c.close();
+  }
+});
 
 it('reads the hexadecimal AMS occupancy mask reported by a P2S', () => {
   const status = parsePrinterStatus({ ams: { ams_exist_bits: '1', tray_exist_bits: 'f' } }, 4);
@@ -120,13 +197,18 @@ it.each([
   ['blocked', '', 'studio_preparation_failed'],
   ['clicked', 'unrelated', 'printer_outcome_unknown'],
   ['clicked', 'exact', undefined],
+  ['prepared', 'changed', 'ams_slot_unavailable'],
+  ['failure', 'popup', 'studio_preparation_failed'],
+  ['failure', 'raw', 'studio_preparation_failed'],
 ] as const)(
   'requires exact job telemetry after the guarded Studio click (%s, %s)',
   async (click, ack, errorCode) => {
     const c = await setup();
     try {
       const id = randomUUID();
+      let reads = 0;
       const readReport = vi.fn(async (match?: (p: Record<string, unknown>) => boolean) => {
+        if (++reads === 2 && ack === 'changed') return { ...report, ams: {} };
         if (!match || match(report)) return report;
         const job = {
           gcode_state: 'RUNNING',
@@ -135,10 +217,18 @@ it.each([
         if (match(job)) return job;
         throw new AppError('printer_status_unavailable', 'No matching report', 502);
       });
-      const run = vi.fn(async (_command: string, args: string[]) => ({
-        stdout: args[1] === 'prepare' ? 'prepared' : args[1] === 'submit' ? click : '',
-        stderr: '',
-      }));
+      const run = vi.fn(async (_command: string, args: string[]) => {
+        if (args[1] === 'prepare' && click === 'failure')
+          throw new CommandError(
+            'command_failed',
+            'failed',
+            ack === 'popup' ? 'studio_prepare:popup\n' : 'sensitive data',
+          );
+        return {
+          stdout: args[1] === 'prepare' ? 'prepared' : args[1] === 'submit' ? click : '',
+          stderr: '',
+        };
+      });
       const steps = {
         title: 'Send print job',
         size: [1, 1] as [number, number],
@@ -148,7 +238,10 @@ it.each([
       const adapter = new BambuStudioPrinter(
         { readReport },
         { run },
-        { '5': { open: [steps, steps], steps: [steps], submit: steps } },
+        {
+          '5': { open: [steps, steps], steps: [steps], submit: steps },
+          '0': { open: [steps, steps], steps: [steps], submit: steps },
+        },
         c.config,
         4,
       );
@@ -159,13 +252,27 @@ it.each([
       );
       if (errorCode) await expect(job).rejects.toMatchObject({ code: errorCode });
       else await expect(job).resolves.toBeUndefined();
+      expect(
+        Object.keys(JSON.parse(await readFile(join(c.dir, 'studio-workflow.json'), 'utf8'))),
+      ).toEqual(['0', '5']);
+      if (click === 'failure') {
+        await expect(job).rejects.toMatchObject({
+          message:
+            ack === 'popup'
+              ? 'Studio preparation failed (popup)'
+              : 'Could not verify the Studio print dialog',
+        });
+      }
       expect(run.mock.calls.map(([, args]) => args[1])).toEqual([
         '--studio-plate',
         'prepare',
-        'submit',
+        ...(['blocked', 'clicked'].includes(click) ? ['submit'] : []),
+        ...(['blocked', 'prepared'].includes(click) ? ['cancel'] : []),
       ]);
       expect(run.mock.calls[0]?.[1].slice(3, 5)).toEqual([join(c.dir, id + '.gcode.3mf'), '2']);
-      expect(readReport).toHaveBeenCalledTimes(click === 'clicked' ? 3 : 2);
+      expect(readReport).toHaveBeenCalledTimes(
+        click === 'clicked' ? 3 : click === 'failure' ? 1 : 2,
+      );
     } finally {
       await c.close();
     }

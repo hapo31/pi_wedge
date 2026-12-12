@@ -52,8 +52,25 @@ python3 scripts/studio-print.py fingerprint X Y 幅 高さ
 
 `open`・`steps` の各項目と `submit` は `title`・`size`・`anchors`・`point` を持つ。 `size` は `[幅, 高さ]`、`anchors` は `fingerprint` の出力の `anchor` だけを並べた配列、`point` は照合矩形内の `[x, y]`。Studio の状態によって選択ボタンや割当結果の表示が変わるときは、誤った印刷先や供給元で同じ照合結果にならない領域を選ぶ。読込直後のプロジェクト名は操作UUIDで照合する。 GTK ポップアップの照合は `xwininfo -root -tree` でポップアップのウィンドウIDを確認して、`fingerprint --popup WINDOW X Y 幅 高さ` を使う。 ポップアップの寸法が複数になる場合は、全寸法で同じ照合矩形が使えることを確認し、`alternateSizes` に追加の寸法を登録できる。
 
-4. Studio をメイン画面に戻してから `python3 scripts/studio-print.py prepare PLAN SUPPLY OUTPUT` を実行する。`prepared` が出たら、選んだ機器・材料・設定が画面に表示されることを確認してダイアログを閉じる。 `prepare` は印刷を開始しない。画面登録・Studio/Plug-in 更新・AMS 構成変更のたびにこの確認を行う。
+4. Studio をメイン画面に戻してから `python3 scripts/studio-print.py prepare PLAN SUPPLY OUTPUT` を実行する。`prepared` が出たら、選んだ機器・材料・設定が画面に表示されることを確認して `python3 scripts/studio-print.py cancel PLAN SUPPLY OUTPUT` で閉じる。いずれも印刷を開始しない。画面登録・Studio/Plug-in 更新・AMS 構成変更のたびにこの確認を行う。
 5. 実機試験は、ベッドが空であること、対象機器、ノズル、スライス済み枚、外部スプール/AMSトレイを確認し、明示的な指示を受けたときに1回だけプレビューの印刷ボタンから行う。通常モードと Handy の表示、実機が選択した供給元、実機に表示された操作 UUID、開始、終了を記録する。確認結果は [Issue #1](https://github.com/hapo31/pi_wedge/issues/1) に残す。
+
+### AMS の初期割り当てと位置ずれ
+
+`steps` が「Print plate → 材料欄 → AMS ポップアップ」の3段階の場合、各 AMS 供給元に次のような `amsDialog` を追加できる。指定のない供給元では従来の固定矩形を照合する。
+
+```json
+{ "amsDialog": { "printerAnchor": 0, "slotAnchor": 1, "offsets": [[6, 12]] } }
+```
+
+- `printerAnchor` と `slotAnchor` は `submit.anchors` 内のプリンター名と割り当て済み材料欄のインデックス（0始まり）。材料欄にはスロット表記と選択操作の全矩形を含める。各供給元の `submit` は材料欄のハッシュだけを変え、`amsDialog` を共通にする。
+- `offsets` は通常配置からの縦位置の差を [プリンター欄, 材料欄] の順にピクセルで登録する（上下32px以内、最大3組）。通常配置は自動で含む。実際に確認した組だけを登録する。上の例は [Studio 2.9.2 の P2S 画面](https://github.com/hapo31/pi_wedge/issues/1#issuecomment-7650340088) に対応する。
+- 選択前は全登録スロットの送信画面と照合し、全矩形が一致する配置とスロットが一意のときだけ材料欄のクリック位置を補正する。選択後と送信直前は通常配置で指定スロットを含む全矩形の一致が必要。Send の位置は補正しない。
+- 準備に失敗したときは、同一 PID・プロジェクト・操作 UUID・ダイアログで既知の画面を確認できた場合に限り閉じて1回だけ開き直す。再度失敗した場合も同じ条件で閉じる。別ジョブ、未登録の画面、ポップアップが残る場合は操作を止める。送信後の自動再送は行わない。
+
+`studio_preparation_failed` のログで失敗箇所を確認できる。起動画面は `main`、ファイル読込は `file`、Print plate は `plate`、印刷画面の表示は `dialog`、初期割り当ては `ams`、候補選択は `popup`、選択結果は `verify`。画面が残った場合は、未送信であることと操作 UUID を確認してから手動で閉じる。
+
+### 送信時の確認
 
 Studio モードでは登録した供給元のみが選べる。選択した機器から通信前に AMS の装填・材料・色を取得し、送信直前に再確認する。単色 PLA、標準 AMS・AMS Lite と外部スプールを対象とし、AMS HT・多色・専用オプションの変更・停止 API・転送専用 API は対象外。印刷停止は Studio または実機から行う。
 

@@ -14,6 +14,15 @@ import type { CommandRunner } from './command.js';
 
 const coordinate = z.number().int().min(0).max(2560);
 const point = z.tuple([coordinate, coordinate]);
+const anchorIndex = z.number().int().min(0).max(11);
+const shift = z.number().int().min(-32).max(32);
+const amsDialog = z
+  .object({
+    printerAnchor: anchorIndex,
+    slotAnchor: anchorIndex,
+    offsets: z.array(z.tuple([shift, shift])).max(3),
+  })
+  .strict();
 const anchor = z
   .object({
     rect: z.tuple([coordinate, coordinate, coordinate, coordinate]),
@@ -53,6 +62,7 @@ const workflow = z
     open: z.tuple([step, step]),
     steps: z.array(step).min(1).max(12),
     submit: step,
+    amsDialog: amsDialog.optional(),
   })
   .strict()
   .refine(
@@ -65,9 +75,77 @@ const workflow = z
       v.submit.title === 'Send print job' &&
       !v.submit.popup &&
       v.submit.anchors.length >= 4,
-  );
+  )
+  .refine(({ steps, submit, amsDialog }) => {
+    if (!amsDialog) return true;
+    const { printerAnchor, slotAnchor, offsets } = amsDialog;
+    const printer = submit.anchors[printerAnchor];
+    const slot = submit.anchors[slotAnchor];
+    const select = steps[1];
+    if (
+      !printer ||
+      !slot ||
+      printer === slot ||
+      steps.length !== 3 ||
+      !select ||
+      select.popup ||
+      select.title !== submit.title ||
+      select.size[0] !== submit.size[0] ||
+      select.size[1] !== submit.size[1] ||
+      !steps[2]?.popup ||
+      steps[2].title === submit.title
+    )
+      return false;
+    const [x, y] = select.point;
+    const [left, top, width, height] = slot.rect;
+    const [sx, sy] = submit.point;
+    const layouts = [[0, 0] as const, ...offsets];
+    function fits({ rect: [l, t, w, h] }: z.infer<typeof anchor>, delta: number) {
+      return (
+        t + delta >= 0 &&
+        t + delta + h <= submit.size[1] &&
+        (sx < l || sx >= l + w || sy < t + delta || sy >= t + delta + h)
+      );
+    }
+    return (
+      x >= left &&
+      x < left + width &&
+      y >= top &&
+      y < top + height &&
+      select.anchors.every(
+        ({ rect: [l, t, w, h] }) =>
+          l >= left && t >= top && l + w <= left + width && t + h <= top + height,
+      ) &&
+      new Set(layouts.map(String)).size === layouts.length &&
+      layouts.every(
+        ([dy, slotDy]) =>
+          fits(printer, dy) &&
+          fits(slot, slotDy) &&
+          (Math.abs(x - sx) > 60 || Math.abs(y + slotDy - sy) > 30),
+      )
+    );
+  });
 const supply = z.string().regex(/^(external|[0-9]|1[0-5])$/);
-const planSchema = z.record(supply, workflow).refine((v) => Object.keys(v).length > 0);
+const planSchema = z.record(supply, workflow).refine((v) => {
+  if (!Object.keys(v).length || v.external?.amsDialog) return false;
+  const hashes = new Set<string>();
+  let common: string | undefined;
+  for (const { amsDialog, submit } of Object.values(v)) {
+    if (!amsDialog) continue;
+    const slot = amsDialog.slotAnchor;
+    const hash = submit.anchors[slot]?.sha256;
+    if (!hash || hashes.has(hash)) return false;
+    hashes.add(hash);
+    const layout = JSON.stringify({
+      amsDialog,
+      ...submit,
+      anchors: submit.anchors.map((a, index) => (index === slot ? a.rect : a)),
+    });
+    common ??= layout;
+    if (layout !== common) return false;
+  }
+  return true;
+});
 type StudioPlan = z.infer<typeof planSchema>;
 const targetSchema = PrintTargetSchema.pick({ id: true, name: true, profile: true })
   .extend({
@@ -163,7 +241,7 @@ export class BambuStudioPrinter implements Printer {
     const dir = dirname(path);
     const artifact = join(dir, operationId + '.gcode.3mf');
     const controls = join(dir, 'studio-workflow.json');
-    await writeFile(controls, JSON.stringify({ [source]: this.plan[source] }), {
+    await writeFile(controls, JSON.stringify(this.plan), {
       flag: 'wx',
       mode: 0o600,
     });
@@ -195,25 +273,39 @@ export class BambuStudioPrinter implements Printer {
     try {
       const { stdout } = await this.runner.run(python, [this.driver, 'prepare', ...args], dir, env);
       if (stdout.trim() !== 'prepared') throw new Error('Unexpected Studio preparation result');
-    } catch {
+    } catch (error) {
+      const stage =
+        error instanceof CommandError &&
+        /^studio_prepare:(main|file|plate|dialog|ams|popup|verify)$/.exec(error.log.trim())?.[1];
       throw new AppError(
         'studio_preparation_failed',
-        'Could not verify the Studio print dialog',
+        stage ? `Studio preparation failed (${stage})` : 'Could not verify the Studio print dialog',
         502,
       );
     }
-    const after = await this.checkReady(slot);
-    if (before !== after)
-      throw new AppError('ams_slot_unavailable', 'The selected AMS filament changed', 409);
+    // Only a still-intact prepared marker permits dismissing this job.
+    const cancel = async () => {
+      await this.runner.run(python, [this.driver, 'cancel', ...args], dir, env).catch(() => {});
+    };
+    try {
+      const after = await this.checkReady(slot);
+      if (before !== after)
+        throw new AppError('ams_slot_unavailable', 'The selected AMS filament changed', 409);
+    } catch (error) {
+      await cancel();
+      throw error;
+    }
 
     try {
       const { stdout } = await this.runner.run(python, [this.driver, 'submit', ...args], dir, env);
-      if (stdout.trim() === 'blocked')
+      if (stdout.trim() === 'blocked') {
+        await cancel();
         throw new AppError(
           'studio_preparation_failed',
           'The Studio print dialog changed before submission',
           502,
         );
+      }
       if (stdout.trim() !== 'clicked') throw outcomeUnknown();
       await this.reports.readReport(
         (report) => confirmsStudioPrint(report, operationId),

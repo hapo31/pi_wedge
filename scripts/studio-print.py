@@ -1,4 +1,5 @@
 """Guarded X11 driver for an operator-calibrated Bambu Studio print dialog."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -131,10 +132,134 @@ def click(window, point, pid, popup=False):
     xdo('mousemove', '--window', window, *point, 'click', 1)
 
 
-def prepare(path, workflow, marker):
+DRIVER_ERRORS = (ScreenMismatch, subprocess.SubprocessError, OSError, KeyError, ValueError)
+
+
+class PreparationFailed(Exception):
+    pass
+
+
+@contextmanager
+def stage(name):
+    try:
+        yield
+    except DRIVER_ERRORS as error:
+        raise PreparationFailed(name) from error
+
+
+def identify_ams(image, plan):
+    """Match a single complete registered dialog, never independent fuzzy regions."""
+    matches = []
+    for supply, workflow in plan.items():
+        layout = workflow.get('amsDialog')
+        submit = workflow['submit']
+        if not layout or list(image[:2]) != submit['size']:
+            continue
+        for dy, slot_dy in [[0, 0], *layout['offsets']]:
+            shifts = {layout['printerAnchor']: dy, layout['slotAnchor']: slot_dy}
+            for index, anchor in enumerate(submit['anchors']):
+                x, y, w, h = anchor['rect']
+                if hash_region(image, [x, y + shifts.get(index, 0), w, h]) != anchor['sha256']:
+                    break
+            else:
+                matches.append((supply, dy, slot_dy))
+    require(len(matches) == 1)
+    return matches[0]
+
+
+def verify_job(project, pid, job):
+    require(studio_pid(project) == pid)
+    require(job in xdo('getwindowname', project).decode())
+
+
+def dialog_state(window, title, session, plan):
+    require(window == session['dialog'] and title == 'Send print job')
+    verify_job(session['project'], session['pid'], session['job'])
+    return identify_ams(screenshot(window), plan)
+
+
+def verify_target(window, title, session, plan, supply):
+    if plan[supply].get('amsDialog'):
+        require(not list(popup_candidates(session['pid'], plan[supply]['steps'][2]['title'])))
+        require(dialog_state(window, title, session, plan) == (supply, 0, 0))
+    else:
+        require(window == session['dialog'])
+        verify_job(session['project'], session['pid'], session['job'])
+        check(window, title, plan[supply]['submit'])
+    return window
+
+
+def dismiss(session, plan, supply):
+    """Only dismiss our own unsent, recognizable dialog. Never dismiss a foreign prompt."""
     window, title, pid = active()
-    file_dialog = 'Choose one file (3mf):'
-    require(title != workflow['submit']['title'] and title != file_dialog)
+    require(pid == session['pid'])
+    if plan[supply].get('amsDialog'):
+        require(not list(popup_candidates(pid, plan[supply]['steps'][2]['title'])))
+        dialog_state(window, title, session, plan)
+    else:
+        verify_target(window, title, session, plan, supply)
+    require(active() == (window, title, pid))
+    xdo('key', 'Escape')
+
+    def restored(wid, name):
+        require(wid == session['project'] and session['job'] in name)
+        return wid
+
+    wait_for(restored, pid)
+
+
+def prepare_ams(session, plan, supply):
+    project, pid, job = session['project'], session['pid'], session['job']
+    plate, select, popup = plan[supply]['steps']
+    send_x, send_y = plan[supply]['submit']['point']
+    for attempt in range(2):
+        with stage('plate'):
+            wait_for(lambda wid, name: step_window(wid, name, plate, pid, project, job), pid)
+            click(project, plate['point'], pid)
+
+        def opened(wid, name):
+            require(wid != project and name == 'Send print job')
+            verify_job(project, pid, job)
+            return wid
+
+        with stage('dialog'):
+            session['dialog'] = wait_for(opened, pid)
+        try:
+            with stage('ams'):
+                _, _, shift = wait_for(
+                    lambda wid, name: dialog_state(wid, name, session, plan), pid
+                )
+                x, y = select['point']
+                y += shift
+                require(abs(x - send_x) > 60 or abs(y - send_y) > 30)
+                click(session['dialog'], (x, y), pid)
+            with stage('popup'):
+                def candidate(wid, name):
+                    require(wid == session['dialog'] and name == 'Send print job')
+                    verify_job(project, pid, job)
+                    return step_window(wid, name, popup, pid, project, job)
+
+                target = wait_for(candidate, pid)
+                require(active()[0] == session['dialog'])
+                click(target, popup['point'], pid, True)
+            with stage('verify'):
+                wait_for(lambda wid, name: verify_target(wid, name, session, plan, supply), pid)
+            return
+        except PreparationFailed as failure:
+            # A still-visible popup or a changed/unrecognized dialog must not receive Escape.
+            try:
+                dismiss(session, plan, supply)
+            except DRIVER_ERRORS:
+                raise failure from None
+            if attempt:
+                raise
+
+
+def load_project(path, workflow):
+    with stage('main'):
+        window, title, pid = active()
+        file_dialog = 'Choose one file (3mf):'
+        require(title != workflow['submit']['title'] and title != file_dialog)
     for step in workflow['open']:
         target = wait_for(lambda wid, name: step_window(wid, name, step, pid, window), pid)
         click(target, step['point'], pid, step.get('popup', False))
@@ -156,6 +281,11 @@ def prepare(path, workflow, marker):
         return wid
 
     wait_for(opened, pid)
+    return {'project': window, 'job': job, 'pid': pid}
+
+
+def prepare_steps(session, workflow):
+    window, pid, job = session['project'], session['pid'], session['job']
     for step in workflow['steps']:
         guarded_window = wait_for(
             lambda wid, name: step_window(wid, name, step, pid, window, job), pid
@@ -167,24 +297,47 @@ def prepare(path, workflow, marker):
         click(guarded_window, step['point'], pid, step.get('popup', False))
     guarded_window = wait_for(lambda wid, name: check(wid, name, workflow['submit']), pid)
     require(guarded_window != window)
+    session['dialog'] = guarded_window
+
+
+def prepare(path, plan, supply, marker):
+    workflow = plan[supply]
+    with stage('file'):
+        require(not marker.exists())
+        session = load_project(path, workflow)
+    if workflow.get('amsDialog'):
+        prepare_ams(session, plan, supply)
+    else:
+        with stage('verify'):
+            prepare_steps(session, workflow)
     with marker.open('x') as output:
-        json.dump({'dialog': guarded_window, 'project': window, 'job': job, 'pid': pid}, output)
+        json.dump({**session, 'supply': supply}, output)
     print('prepared')
 
 
-def submit(path, workflow, marker):
+def read_marker(path, supply, marker):
+    prepared = json.loads(marker.read_text())
+    require(prepared['supply'] == supply and path.name == prepared['job'] + '.gcode.3mf')
+    return prepared
+
+
+def cancel(path, plan, supply, marker):
+    prepared = read_marker(path, supply, marker)
+    marker.unlink()
+    dismiss(prepared, plan, supply)
+
+
+def submit(path, plan, supply, marker):
     try:
-        prepared = json.loads(marker.read_text())
+        prepared = read_marker(path, supply, marker)
         window, title, pid = active()
-        require(prepared['pid'] == pid and studio_pid(prepared['project']) == pid)
-        require(prepared['dialog'] == window and path.name == prepared['job'] + '.gcode.3mf')
-        require(prepared['job'] in xdo('getwindowname', prepared['project']).decode())
-        check(window, title, workflow['submit'])
-    except (ScreenMismatch, subprocess.SubprocessError, OSError, KeyError, ValueError):
+        require(prepared['pid'] == pid)
+        verify_target(window, title, prepared, plan, supply)
+    except DRIVER_ERRORS:
         return False
     # Consume the prepared state before the only action allowed to start printing.
     marker.unlink()
-    click(window, workflow['submit']['point'], pid)
+    click(window, plan[supply]['submit']['point'], pid)
     return True
 
 
@@ -209,14 +362,16 @@ def main():
 
     mode, plan, supply, artifact = sys.argv[1:]
     with open(plan) as source:
-        workflow = json.load(source)[supply]
+        workflows = json.load(source)
     path = Path(artifact)
     require(re.fullmatch(r'[a-f0-9-]{36}\.gcode\.3mf', path.name) and path.is_file())
     marker = path.with_suffix('.prepared.json')
     if mode == 'prepare':
-        prepare(path, workflow, marker)
+        prepare(path, workflows, supply, marker)
+    elif mode == 'cancel':
+        cancel(path, workflows, supply, marker)
     elif mode == 'submit':
-        print('clicked' if submit(path, workflow, marker) else 'blocked')
+        print('clicked' if submit(path, workflows, supply, marker) else 'blocked')
     else:
         raise ScreenMismatch()
 
@@ -224,5 +379,7 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ScreenMismatch, subprocess.SubprocessError, OSError, KeyError, ValueError):
+    except PreparationFailed as error:
+        sys.exit(f'studio_prepare:{error}')
+    except DRIVER_ERRORS:
         sys.exit('Bambu Studio screen or prepared job could not be verified')
