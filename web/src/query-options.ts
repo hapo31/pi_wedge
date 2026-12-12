@@ -4,6 +4,7 @@ import {
   getHistoryPage,
   getPreviewData,
   getPreviewText,
+  getPrinterIndicators,
   getPrinterStatus,
   getThumbnail,
 } from './preview-queries.js';
@@ -55,6 +56,16 @@ export function previewTextOptions(plateId: string, previewId = '') {
     gcTime: 0,
   });
 }
+
+export const printerIndicatorsOptions = queryOptions({
+  queryKey: ['printer-indicators'],
+  queryFn: ({ signal }) => getPrinterIndicators(signal),
+  staleTime: 5000,
+  gcTime: 30_000,
+  refetchInterval: (query) => (query.state.data?.length === 0 ? false : 15_000),
+  refetchOnWindowFocus: true,
+  refetchOnReconnect: true,
+});
 
 export function printerStatusOptions(plateId: string, previewId: string, printerId: string) {
   return queryOptions({

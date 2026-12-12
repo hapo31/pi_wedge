@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { getRouteApi, Link, Outlet, useNavigate, useParams } from '@tanstack/react-router';
 import type { PreviewData } from './api.js';
 import { PlateThumbnails } from './PlateThumbnails.js';
+import { PrinterIndicators } from './PrinterIndicators.js';
 
 const previewRoute = getRouteApi('/preview/$plateId');
 const LayoutContext = createContext<{
@@ -52,6 +53,7 @@ export function App() {
           <Link className="header-link" to="/history">
             履歴
           </Link>
+          <PrinterIndicators />
         </header>
         <main className={`workspace${plates.length > 1 ? ' has-plates' : ''}`}>
           <Outlet />

@@ -3,6 +3,7 @@ import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { errorMessage } from './api.js';
 import { historyOptions, validateHistorySearch } from './query-options.js';
+import { PrinterIndicators } from './PrinterIndicators.js';
 
 function duration(seconds: number | null) {
   if (seconds === null) return '—';
@@ -29,6 +30,7 @@ export function History() {
           <span className="brand-symbol">◈</span> pi_wedge
         </Link>
         <span className="header-tag">スライス履歴</span>
+        <PrinterIndicators />
       </header>
       <main className="history-main">
         <h1>スライス履歴</h1>

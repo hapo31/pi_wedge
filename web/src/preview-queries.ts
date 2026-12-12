@@ -1,5 +1,6 @@
 import { fetchPreview, readLimitedText } from './api.js';
 import type { HistoryPage, PreviewData, PrinterStatus } from './api.js';
+import type { PrinterIndicators } from '../../src/domain/schemas.js';
 
 // Transport only. Query owns requests/signals; Router loaders lease metadata.
 // Keep GET-only preview_busy retries and the 32 MiB decompressed text limit.
@@ -28,6 +29,13 @@ export async function getPreviewText(plateId: string, previewId: string, signal:
   const text = await readLimitedText(response, signal);
   signal.throwIfAborted();
   return text;
+}
+
+export async function getPrinterIndicators(signal: AbortSignal) {
+  const response = await fetchPreview('/printers/status', {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+  });
+  return (await response.json()) as PrinterIndicators;
 }
 
 export async function getPrinterStatus(

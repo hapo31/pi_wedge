@@ -47,3 +47,6 @@ export interface Printer {
   printArtifact?(path: string, options: PrintOptions, operationId: string): Promise<void>;
   stopPrint(operationId: string): Promise<void>;
 }
+export interface StudioPrinter extends Printer {
+  readActivity(): Promise<'ready' | 'busy'>;
+}

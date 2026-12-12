@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Config } from '../config.js';
 import type { FileMetadata, PrintOptions } from '../domain/schemas.js';
 import { PrintTargetSchema } from '../domain/schemas.js';
-import type { Printer } from '../domain/contracts.js';
+import type { StudioPrinter } from '../domain/contracts.js';
 import { AppError } from '../domain/errors.js';
 import type { ConfiguredPrintTarget } from '../services/printer.js';
 import { BambuLanPrinter } from './printer.js';
@@ -193,7 +193,7 @@ function confirmsStudioPrint(report: Record<string, unknown>, id: string) {
   );
 }
 
-export class BambuStudioPrinter implements Printer {
+export class BambuStudioPrinter implements StudioPrinter {
   private readonly convertScript = resolve('scripts/append-plate.py');
   private readonly driver = resolve('scripts/studio-print.py');
   constructor(
@@ -209,6 +209,15 @@ export class BambuStudioPrinter implements Printer {
 
   async readStatus() {
     return parsePrinterStatus(await this.reports.readReport(), this.units);
+  }
+
+  async readActivity(): Promise<'ready' | 'busy'> {
+    // A printer without an AMS can still report its job state.
+    const report = await this.reports.readReport(
+      (p) => typeof p.gcode_state === 'string' && !!p.gcode_state.trim(),
+      { poll: true },
+    );
+    return isPrinterIdle(report) ? 'ready' : 'busy';
   }
 
   async upload(_file: FileMetadata, _path: string): Promise<{ remotePath: string }> {
@@ -307,10 +316,9 @@ export class BambuStudioPrinter implements Printer {
         );
       }
       if (stdout.trim() !== 'clicked') throw outcomeUnknown();
-      await this.reports.readReport(
-        (report) => confirmsStudioPrint(report, operationId),
-        this.settings.STUDIO_TIMEOUT_MS,
-      );
+      await this.reports.readReport((report) => confirmsStudioPrint(report, operationId), {
+        reportTimeout: this.settings.STUDIO_TIMEOUT_MS,
+      });
     } catch (error) {
       if (error instanceof AppError && error.code === 'studio_preparation_failed') throw error;
       if (error instanceof CommandError && error.code === 'command_unavailable')

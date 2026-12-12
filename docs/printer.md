@@ -7,8 +7,8 @@
 ### サーバーの準備
 
 1. x86_64 Linux 上で公式 Studio、公式 Network Plug-in、X11 ウィンドウマネージャー、`xdotool`、`xprop`、`xwininfo`、`xwd`、`python3` を用意する。pi_wedge と Studio は同じホストとし、サービスに専用 X11 ディスプレイへのアクセスを付与する。例えば Xvfb の 1440×960×24 と Openbox を使う。ディスプレイは `-nolisten tcp` と Xauthority で保護し、操作用デスクトップとは分ける。言語は英語、倍率・テーマ・ウィンドウ寸法は固定し、自動更新や通知が出た場合は画面状態を確認する。
-2. Studio でサインインし、対象機器の登録名が一意であることを確認する。通常モードでは Studio プロセスからプリンターへの LAN 通信と LAN ディスカバリーを遮断し、クラウド接続を使う。Studio 2.9.2 にはクラウド送信失敗後に条件付きで直接 LAN 開始へ切り替える処理がある。pi_wedge プロセスからは、AMS・実行中ジョブの照合用にプリンターの TLS MQTT 8883 を読めるようにする。[Studioの対象版の送信処理](https://github.com/bambulab/BambuStudio/blob/v02.09.02.62/src/slic3r/GUI/Jobs/PrintJob.cpp#L768)
-3. サーバー専用ユーザーから読み取れる権限（例 `0600`）で下記のプリンター一覧を保存する。パスは一覧ファイルを基準に解決する。 `caFile` には公式のプリンター CA を指定し、機器シリアルと証明書を照合する。`id` と `name` には機器シリアル・IP・アクセスコードを含めない。 `id`・`name`・`profile`・登録済み供給元は対象プレビューに表示される。
+2. Studio でサインインし、対象機器の登録名が一意であることを確認する。通常モードでは Studio プロセスからプリンターへの LAN 通信と LAN ディスカバリーを遮断し、クラウド接続を使う。Studio 2.9.2 にはクラウド送信失敗後に条件付きで直接 LAN 開始へ切り替える処理がある。pi_wedge プロセスからは、状態表示・AMS・実行中ジョブの照合用にプリンターの TLS MQTT 8883 を読めるようにする。[Studioの対象版の送信処理](https://github.com/bambulab/BambuStudio/blob/v02.09.02.62/src/slic3r/GUI/Jobs/PrintJob.cpp#L768)
+3. サーバー専用ユーザーから読み取れる権限（例 `0600`）で下記のプリンター一覧を保存する。パスは一覧ファイルを基準に解決する。 `caFile` には公式のプリンター CA を指定し、機器シリアルと証明書を照合する。`id` と `name` には機器シリアル・IP・アクセスコードを含めない。 `id`・`name`・`profile`・登録済み供給元は対象プレビューに表示される。全機器の `name` と稼働状態は履歴とプレビューのヘッダーからもLAN内に公開される。
 4. 下記の手順でプリンターと供給元ごとの画面を登録する。 `PRINTER_ENABLED=true`、`PRINTER_BACKEND=studio`、`STUDIO_PRINTERS_FILE`、`STUDIO_DISPLAY`、`STUDIO_XAUTHORITY` を設定して pi_wedge を起動する。 `STUDIO_XAUTHORITY` は絶対パス。systemd 等の既存サービスから使う場合は、指定ディスプレイのソケットと Xauthority へアクセスできる構成で起動する。
 
 Studio サービスの通信を IP 許可リストで制限する場合、ログインと機器同期に使う接続先に加えて、クラウド印刷のストレージ宛先も許可する。Bambu が AWS S3 の `us-west-2` を使う構成では、[AWS 公式の IP 範囲 JSON](https://ip-ranges.amazonaws.com/ip-ranges.json) の `prefixes` と `ipv6_prefixes` から `service=S3` かつ `region=us-west-2` の CIDR を取得する。ストレージの DNS が返すアドレスと突き合わせ、プリンターへの直接 LAN 通信の遮断を保つ。制限下のストレージ宛て HTTPS HEAD で TLS 検証と HTTP 応答を確認する。認証なしの HTTP 403 は疎通の確認に使える。結果は実際のファイル転送・印刷受付と区別する。 [調査記録 #1](https://github.com/hapo31/pi_wedge/issues/1#issuecomment-7543574669)

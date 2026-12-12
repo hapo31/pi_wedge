@@ -135,6 +135,15 @@ export const PrintTargetSchema = z.object({
   externalSpool: z.boolean(),
 });
 export type PrintTarget = z.infer<typeof PrintTargetSchema>;
+export const PrinterIndicatorsSchema = z
+  .array(
+    PrintTargetSchema.pick({ name: true })
+      .extend({ state: z.enum(['offline', 'ready', 'busy']) })
+      .strict(),
+  )
+  .max(8)
+  .openapi('PrinterIndicators', { example: [{ name: 'P2S', state: 'ready' }] });
+export type PrinterIndicators = z.infer<typeof PrinterIndicatorsSchema>;
 const AmsSlot = z.number().int().min(0).max(15);
 const PrintOptionsBase = z
   .object({

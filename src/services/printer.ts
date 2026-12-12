@@ -1,11 +1,12 @@
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import type { Printer } from '../domain/contracts.js';
+import type { Printer, StudioPrinter } from '../domain/contracts.js';
 import type {
   PrintRequestOptions,
   PrintOperation,
   StopPrintOperation,
   PrinterStatus,
+  PrinterIndicators,
   PrintTarget,
 } from '../domain/schemas.js';
 import { PrintOptionsSchema, Uuid } from '../domain/schemas.js';
@@ -13,9 +14,30 @@ import type { PrinterProfile } from '../domain/printers.js';
 import { AppError, safeError, logError } from '../domain/errors.js';
 import { listPlates } from '../adapters/gcode.js';
 import { FileService } from './files.js';
-export type ConfiguredPrintTarget = PrintTarget & { printer: Printer };
+export type ConfiguredPrintTarget = PrintTarget & { printer: StudioPrinter };
 export class PrinterService {
   private busy = false;
+  private indicators?: { result: Promise<PrinterIndicators>; expires: number };
+  async studioIndicators(): Promise<PrinterIndicators> {
+    if (this.indicators && Date.now() < this.indicators.expires) return this.indicators.result;
+    // Share a single read across browsers, including failures from offline printers.
+    const result = Promise.all(
+      this.targets.map(async ({ name, printer }) => {
+        try {
+          return { name, state: await printer.readActivity() };
+        } catch {
+          return { name, state: 'offline' as const };
+        }
+      }),
+    );
+    const snapshot = { result, expires: Infinity };
+    this.indicators = snapshot;
+    try {
+      return await result;
+    } finally {
+      snapshot.expires = Date.now() + 5000;
+    }
+  }
   private snapshots = new Map<Printer, PrinterStatus>();
   private statusRequests = new Map<Printer, Promise<PrinterStatus>>();
   async status(fresh = false, printerId?: string): Promise<PrinterStatus> {

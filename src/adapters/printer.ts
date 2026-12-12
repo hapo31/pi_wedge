@@ -54,35 +54,47 @@ export class BambuLanPrinter implements Printer {
   async readReport(
     matches = (report: Record<string, unknown>) =>
       !!report.ams && typeof report.ams === 'object' && !Array.isArray(report.ams),
-    reportTimeout = this.config.PRINTER_TIMEOUT_MS,
+    { reportTimeout, poll = false }: { reportTimeout?: number; poll?: boolean } = {},
   ) {
+    const timeout = poll
+      ? Math.min(2500, this.config.PRINTER_TIMEOUT_MS)
+      : this.config.PRINTER_TIMEOUT_MS;
     let client: MqttClient | undefined;
+    let subscribeTimer: NodeJS.Timeout | undefined;
     try {
       client = await this.connector(`mqtts://${this.config.PRINTER_HOST}:8883`, {
         ...(await this.tlsOptions()),
         username: 'bblp',
         password: this.config.PRINTER_ACCESS_CODE,
         reconnectPeriod: 0,
-        connectTimeout: this.config.PRINTER_TIMEOUT_MS,
+        connectTimeout: timeout,
         clientId: `pi_wedge_status_${randomUUID().slice(0, 8)}`,
         clean: true,
       });
       client.on('error', () => {});
       const report = `device/${this.config.PRINTER_SERIAL}/report`;
-      await client.subscribeAsync(report, { qos: 1 });
+      const subscription = client.subscribeAsync(report, { qos: 1 });
+      await Promise.race([
+        subscription,
+        new Promise<never>((_, reject) => {
+          subscribeTimer = setTimeout(() => reject(new Error('Subscription timeout')), timeout);
+        }),
+      ]);
+      clearTimeout(subscribeTimer);
       const state = await this.exchange(
         client,
         `device/${this.config.PRINTER_SERIAL}/request`,
         report,
-        randomUUID(),
+        poll ? null : randomUUID(),
         { pushing: { sequence_id: '0', command: 'pushall' } },
         (p) => (matches(p) ? p : null),
-        reportTimeout,
+        reportTimeout ?? timeout,
       );
       return state as Record<string, unknown>;
     } catch {
       throw new AppError('printer_status_unavailable', 'Unable to read printer and AMS state', 502);
     } finally {
+      clearTimeout(subscribeTimer);
       await client?.endAsync(true).catch(() => {});
     }
   }
@@ -288,7 +300,7 @@ export class BambuLanPrinter implements Printer {
     client: MqttClient,
     requestTopic: string,
     reportTopic: string,
-    operationId: string,
+    operationId: string | null,
     payload: { print?: Record<string, unknown>; pushing?: Record<string, unknown> },
     match: (print: Record<string, unknown>) => unknown,
     timeout = this.config.PRINTER_TIMEOUT_MS,
@@ -298,7 +310,8 @@ export class BambuLanPrinter implements Printer {
       const request = payload.print ?? payload.pushing ?? {};
       let settled = false,
         responseCount = 0;
-      const log = (event: string, detail: Record<string, unknown> = {}) =>
+      const log = (event: string, detail: Record<string, unknown> = {}) => {
+        if (!operationId) return;
         console.info(
           JSON.stringify({
             event,
@@ -310,6 +323,7 @@ export class BambuLanPrinter implements Printer {
             ...detail,
           }),
         );
+      };
       const cleanup = () => {
         settled = true;
         clearTimeout(timer);

@@ -17,6 +17,7 @@ import {
   PrintOptionsSchema,
   BrowserPrintSchema,
   PrinterStatusSchema,
+  PrinterIndicatorsSchema,
   PrinterId,
   PrintTargetSchema,
   Uuid,
@@ -62,6 +63,29 @@ export function registerPreviewRoutes(
       throw new AppError('dependency_unavailable', 'Restore storage and restart the server', 503);
     await next();
   });
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/printers/status',
+      operationId: 'listBrowserPrinterIndicators',
+      security: [],
+      summary: 'List Studio printer indicators on the trusted LAN',
+      description:
+        'Read-only MQTT. Returns display names and activity in configuration order, cached for five seconds. Unreachable printers are offline. Empty when Studio printing is disabled. No AMS data or physical action.',
+      request: { query: z.object({}).strict() },
+      responses: {
+        200: {
+          description: 'Studio printer indicators',
+          content: { 'application/json': { schema: PrinterIndicatorsSchema } },
+        },
+        400: error('Unexpected query parameter'),
+      },
+    }),
+    async (c) => {
+      c.header('Cache-Control', 'no-store');
+      return c.json(await services.printer.studioIndicators(), 200);
+    },
+  );
   app.openapi(
     createRoute({
       method: 'get',

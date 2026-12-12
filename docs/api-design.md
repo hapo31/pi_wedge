@@ -14,6 +14,7 @@ OpenAPI 3.1 `/openapi.json` が機械可読の正本。Swagger `/docs` はロー
 | GET /api/slices/{jobId}                            | UUID                                                                                          | 200 Job                    | なし                                                       |
 | GET /history                                       | なし                                                                                          | 200 履歴画面               | 認証なし、物理操作なし                                     |
 | GET /history/data                                  | q?（名前検索）、cursor?（結果UUID）                                                           | 200 最新24件・次ページUUID | readyスライスの限定情報のみ、物理操作なし                  |
+| GET /printers/status                               | なし                                                                                          | 200 印刷先名・状態         | 認証なし、MQTT読取のみ                                     |
 | GET /api/files/{uuid}/gcode                        | UUID                                                                                          | 200 text/plain             | G-code抽出のみ                                             |
 | GET /api/printer/status                            | Bearer、StudioでprinterId                                                                     | 200 プリンター/AMS状態     | MQTT読取のみ、5秒以内のキャッシュ                          |
 | POST /api/printer/upload                           | JSON fileId                                                                                   | 200 転送結果               | プリンターのストレージへ書込、機構を動かさない             |
@@ -34,7 +35,7 @@ OpenAPI 3.1 `/openapi.json` が機械可読の正本。Swagger `/docs` はロー
 | GET /preview/{uuid}/print/{operationId}            | readyスライスUUID、previewId?、操作UUID                                                       | 200 操作結果               | 指定プレビューの記録の読取のみ                             |
 | POST /mcp                                          | MCP JSON-RPC、Bearer                                                                          | MCP初期化・用途案内        | 案内のみ。ファイル・API・プリンターへアクセスしない        |
 
-ブラウザ用 `/history`・`/history/data`・`/preview/*` は信頼するLAN内でトークン入力なし。履歴はreadyのスライス結果UUID、表示名、作成日時、形式、推定時間、フィラメント量に加え、割当済みのプレートUUID・プレビューUUID・枚数を新しい順に24件ずつ返す。任意の`q`は表示名と元モデルのファイル名を検索する。`cursor`には同じ検索条件で取得した前ページ最後の結果UUIDを指定する。詳細は[複数プレートのプレビュー](#複数プレートのプレビュー)を参照。モデル本体、スライス設定、API_TOKEN、プリンター情報は履歴に出さない。プレビューは指定UUIDのreadyスライス結果と限定されたプリンター/AMS状態だけを公開する。印刷はOriginが要求URLのoriginと一致することを検証し、Originなし/不一致は403。本文は空、またはContent-Type application/jsonの`{printerId?, useAms, amsMapping?}`のみ。未知キー・不正な形式は400、1KiB超は413。ブラウザが自動送信するOriginとクライアント側で保持するIdempotency-Keyを使用する。CORSを許可せず、AI用API_TOKENをUI・URLへ渡さない。
+ブラウザ用 `/history`・`/history/data`・`/printers/status`・`/preview/*` は信頼するLAN内でトークン入力なし。履歴はreadyのスライス結果UUID、表示名、作成日時、形式、推定時間、フィラメント量に加え、割当済みのプレートUUID・プレビューUUID・枚数を新しい順に24件ずつ返す。任意の`q`は表示名と元モデルのファイル名を検索する。`cursor`には同じ検索条件で取得した前ページ最後の結果UUIDを指定する。詳細は[複数プレートのプレビュー](#複数プレートのプレビュー)を参照。モデル本体、スライス設定、API_TOKEN、プリンター情報は`/history/data`に出さない。プレビューは指定UUIDのreadyスライス結果と限定されたプリンター/AMS状態だけを公開する。印刷はOriginが要求URLのoriginと一致することを検証し、Originなし/不一致は403。本文は空、またはContent-Type application/jsonの`{printerId?, useAms, amsMapping?}`のみ。未知キー・不正な形式は400、1KiB超は413。ブラウザが自動送信するOriginとクライアント側で保持するIdempotency-Keyを使用する。CORSを許可せず、AI用API_TOKENをUI・URLへ渡さない。
 
 `SliceOptions.printerProfile`は`a1-mini-0.4`（既定、180mm）または`p2s-0.4`（256mm、255mmモデル対応）。`GET /api/profiles`は両方を返す。全プレートは同一機種を使用し、不一致の追加は409 `printer_profile_mismatch`。現在のLAN印刷はA1 mini向けで、P2S成果物のupload/printは同じ409で副作用前に拒否する。
 
@@ -64,7 +65,9 @@ ACKは同一sequence_idと結果で照合し、commandが省略された応答�
 
 ### Studioモード
 
-Studio モードの状態取得は printerId クエリ、印刷は options.printerId（ブラウザ本文では printerId）で印刷先を選ぶ。公開プレビューの状態取得はスライスと同じ機種に限る。「印刷開始」で確認ダイアログを開いてから、選択した印刷先の最新状態を取得する。例は {"printerId":"workshop-p2s","useAms":true,"amsMapping":[5]}。AMS の番号は 4 × ユニット番号 + トレイ番号で、外部スプールは useAms:false とする。印刷には 1 枚の単色 PLA スライスを送る。
+ヘッダー用の `GET /printers/status` はUUID不要。登録順に最大8台の `name` と `state` だけを配列で返す。Studio印刷が無効なら空配列。各機器のMQTT pushallを並行して読み、印刷開始前の待機判定と同じ `IDLE`・`FINISH`・`FAILED` は `ready`、他の動作中の状態は `busy`、状態を取得できない機器は `offline` とする。進行中の読取と取得後5秒間の結果をブラウザ間で共有する。AMS情報や機器識別子は返さず、印刷前の確認には使わない。
+
+Studio モードのAMS状態取得は printerId クエリ、印刷は options.printerId（ブラウザ本文では printerId）で印刷先を選ぶ。公開プレビューの状態取得はスライスと同じ機種に限る。「印刷開始」で確認ダイアログを開いてから、選択した印刷先の最新状態を取得する。例は {"printerId":"workshop-p2s","useAms":true,"amsMapping":[5]}。AMS の番号は 4 × ユニット番号 + トレイ番号で、外部スプールは useAms:false とする。印刷には 1 枚の単色 PLA スライスを送る。
 
 Studio モードの印刷結果は、受付を対象機器のテレメトリで操作 UUID と照合できた場合に accepted、送信後に照合できない場合に unknown とする。GET /preview/{uuid}/print/{operationId} は操作の成果物と選択枚が一致する場合にだけ記録を返す。実機確認後の管理者 resolve の結果も反映する。Studio は転送専用 API、停止 API、既定以外の印刷オプションに 409 printer_operation_unsupported を返す。未登録の供給元は studio_supply_unsupported。画面の一致を確認できない時は studio_preparation_failed を返す。設定は[Studioバックエンド](printer.md#bambu-studioバックエンド)を参照。
 
@@ -118,7 +121,7 @@ curl -H "Authorization: Bearer $TOKEN" "$PI_WEDGE_URL/api/printer/operations/$OP
 
 ## AMS供給設定
 
-`GET /api/printer/status` はBearer必須。`GET /preview/{uuid}/printer`はreadyスライスUUIDに限定したLANブラウザ用。MQTT pushallから`observedAt`、`gcodeState`、`amsConnected`、`currentSlot`、`externalSpoolActive`、最大4スロットの材料/色/装填/使用中/残量を返す。unknownはnull、残量はプリンターの報告値。機器識別子・RFID・生データは返さない。進行中の読取は同じ印刷先で共有する。Studioモードのブラウザ用GETは新しい状態を要求し、他の状態取得は成功値を最大5秒利用する。接続不可は502で古い成功値に置き換えない。
+`GET /api/printer/status` はBearer必須。`GET /preview/{uuid}/printer`はreadyスライスUUIDに限定したLANブラウザ用。MQTT pushallから`observedAt`、`gcodeState`、`amsConnected`、`currentSlot`、`externalSpoolActive`、最大4スロットの材料/色/装填/使用中/残量を返す。unknownはnull、残量はプリンターの報告値。機器識別子・RFID・生データは返さない。進行中の読取は同じ印刷先で共有する。Studioモードの`GET /preview/{uuid}/printer`は新しい状態を要求し、他の状態取得は成功値を最大5秒利用する。接続不可は502で古い成功値に置き換えない。
 
 ブラウザの設定例は`{"useAms":true,"amsMapping":[0]}`（画面のスロット1）。外部スプールは`{"useAms":false}`または従来の空本文。AMS Lite単色スライスの0〜3だけを許可し、useAmsとmappingの対応を検証する。設定でスライス済み温度・材料やAMS側の登録情報は書き換えない。新しい開始要求はアップロード前にAMS状態を再取得し、装填が確認できないスロットと既知のPLA以外の材料を拒否する。同一キーの再照会は状態取得や機器送信を行わない。
 

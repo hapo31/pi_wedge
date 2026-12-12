@@ -102,11 +102,76 @@ it('reads the hexadecimal AMS occupancy mask reported by a P2S', () => {
   expect(status.slots.map(({ present }) => present)).toEqual([true, true, true, true]);
 });
 
+it('lists only names and activity for all Studio profiles and isolates offline printers', async () => {
+  const c = await setup();
+  try {
+    const path = '/printers/status';
+    expect(await (await c.app.request(path)).json()).toEqual([]);
+    const states = ['IDLE', 'RUNNING', null, 'PAUSE', 'FINISH', 'FAILED', 'PREPARE'];
+    const config = { ...c.config, PRINTER_ENABLED: true, PRINTER_BACKEND: 'studio' as const };
+    const run = vi.fn();
+    const reports = states.map((state) => ({
+      readReport: vi.fn(async (matches?: (report: Record<string, unknown>) => boolean) => {
+        const report = { gcode_state: state };
+        if (!matches?.(report)) throw new Error('unavailable');
+        return report;
+      }),
+    }));
+    const targets = reports.map((reader, i) => ({
+      id: 'studio-' + i,
+      name: 'Printer ' + i,
+      profile: i ? ('p2s-0.4' as const) : ('a1-mini-0.4' as const),
+      amsSlots: [1],
+      externalSpool: true,
+      printer: new BambuStudioPrinter(reader, { run }, {}, config, 1),
+    }));
+    const printer = new PrinterService(c.files, c.adapter, c.dir, targets);
+    const app = createApp({ ...c, config, printer });
+    expect((await app.request(path + '?printerId=studio-1')).status).toBe(400);
+    const [first, second] = await Promise.all([app.request(path), app.request(path)]);
+    expect(first.status).toBe(200);
+    expect(first.headers.get('Cache-Control')).toBe('no-store');
+    const expected = ['ready', 'busy', 'offline', 'busy', 'ready', 'ready', 'busy'].map(
+      (state, i) => ({ name: 'Printer ' + i, state }),
+    );
+    expect(await first.json()).toEqual(expected);
+    expect(await second.json()).toEqual(expected);
+    expect(await (await app.request(path)).json()).toEqual(expected);
+    for (const reader of reports) expect(reader.readReport).toHaveBeenCalledOnce();
+    expect(run).not.toHaveBeenCalled();
+    expect(c.adapter.readStatus).not.toHaveBeenCalled();
+    const spec = await (await app.request('/openapi.json')).json();
+    expect(spec.paths[path].get).toMatchObject({
+      operationId: 'listBrowserPrinterIndicators',
+      security: [],
+      responses: {
+        200: {
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/PrinterIndicators' } },
+          },
+        },
+      },
+    });
+    expect(spec.components.schemas.PrinterIndicators.items.properties.state.enum).toEqual([
+      'offline',
+      'ready',
+      'busy',
+    ]);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5100);
+    reports[2]!.readReport.mockResolvedValueOnce({ gcode_state: 'IDLE' });
+    expect((await printer.studioIndicators())[2]?.state).toBe('ready');
+  } finally {
+    vi.restoreAllMocks();
+    await c.close();
+  }
+});
+
 it('exposes compatible destinations, reads the selected printer and persists a single Studio dispatch', async () => {
   const c = await setup();
   try {
     const studio = {
       ...c.adapter,
+      readActivity: vi.fn(async () => 'ready' as const),
       printArtifact: vi.fn(async () => {}),
       readStatus: vi.fn(async () => parsePrinterStatus(report, 4)),
     };
@@ -121,7 +186,12 @@ it('exposes compatible destinations, reads the selected printer and persists a s
     const printer = new PrinterService(c.files, c.adapter, c.dir, [
       { ...info, printer: studio },
       { ...info, id: 'p2s-farm', name: 'Farm P2S', printer: second },
-      { ...info, id: 'mini', profile: 'a1-mini-0.4', printer: c.adapter },
+      {
+        ...info,
+        id: 'mini',
+        profile: 'a1-mini-0.4',
+        printer: { ...c.adapter, readActivity: studio.readActivity },
+      },
     ]);
     const app = createApp({
       ...c,

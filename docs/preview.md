@@ -62,12 +62,13 @@ TanStack Routerのコード定義を`web/src/router.tsx`に置く。`/history`�
 | G-code     | `preview-text / plateId / previewId` | メタデータ成功後、子の`useQuery`で取得する。32MiB上限を維持。選択中は再取得せず、非購読後の`gcTime: 0`で破棄対象にする。本文はRouterのloaderDataへ入れない                                           |
 | USB一覧    | `external-storage / plateId`         | .gcode.3mfのメタデータ成功後に取得。「更新」で再検出し、選択を解除。失敗時は旧一覧を使わない。非購読後は破棄                                                                                         |
 | サムネイル | `thumbnail / plateId / previewId`    | 親配下の各枚が購読。`SerialFetch`で通信・再試行・Blob取得を同時数1に制限し、中断した待機要求は送信しない。Blob URLの生成・破棄は各コンポーネントのeffectで行う                                       |
+| ヘッダー   | `printer-indicators`                 | 履歴とプレビューで共有。鮮度5秒、非購読後30秒保持。登録先があれば表示中は15秒ごとに更新し、フォーカス・再接続時も古ければ再取得する。更新失敗時は全台を灰色で表示する                                |
 | 履歴       | `history / q`                        | 検証済みURL検索語を使う`useInfiniteQuery`。先頭も追加ページもQueryが取得・蓄積し、cursorは`pageParam`で扱う。検索変更・離脱後は非購読のページを破棄する                                              |
 
 QueryClientはアプリで一つを共有する。loaderは取得中だけQueryObserverを購読し、ルート中止時に解除する。他のloaderや画面が同じqueryを購読中なら取得を継続し、最後の購読がなくなった場合だけQueryのsignalで中断する。pending/errorは子に閉じ、既存の一覧・画像URL・スクロール範囲を保持する。本文の取得失敗はメタデータの表示を妨げない。
 
 `/history?q=...`の検索語はZodでtrim・80文字・制御文字禁止を検証し、未知キーと文字列以外は拒否する。検索でルートを再マウントし、入力欄も戻る/進むに追従する。追加読込中も別の検索を実行でき、古い検索の応答は新しい一覧へ混ぜない。追加失敗時は既存ページを残し、「さらに表示」で再試行できる。履歴のloaderによる先読みは行わず、初期取得もhookに統合した。
 
-全queryは`retry: false`、フォーカス・再接続時の自動取得なし、`networkMode: 'always'`とする。既存のGET専用503 `preview_busy`再試行だけを維持し、Queryのsignalを通信・ストリーム・再試行待機へ渡す。全枚のG-code先読み、Query永続化、自動ポーリングは行わない。`gcTime: 0`はJavaScriptヒープの即時解放を保証しないため、Viewerの解析・WebGL資源の破棄も引き続き行う。
+全queryは`retry: false`、`networkMode: 'always'`とする。ヘッダーの状態表示に限り、定期取得とフォーカス・再接続時の自動取得を行う。既存のGET専用503 `preview_busy`再試行だけを維持し、Queryのsignalを通信・ストリーム・再試行待機へ渡す。全枚のG-code先読み、Query永続化は行わない。`gcTime: 0`はJavaScriptヒープの即時解放を保証しないため、Viewerの解析・WebGL資源の破棄も引き続き行う。
 
 ダウンロードはクリック時の処理、USB一覧・選択・書き込みPOSTは`ExternalStoragePanel`で管理する。POSTは自動再試行せず、完了結果を永続化しない。既存`PrintController`は画面から使用しない。USB一覧のqueryは`ExternalStoragePanel`に置く。DOM計測とBlob URLのeffectは残す。検討の経緯は[Query併用案 #9](https://github.com/hapo31/pi_wedge/issues/9)、実際の検証結果は[検証記録 #10](https://github.com/hapo31/pi_wedge/issues/10)を参照。
