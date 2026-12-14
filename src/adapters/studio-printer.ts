@@ -1,4 +1,5 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { studioJobName } from './print-name.js';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import type { Config } from '../config.js';
@@ -180,7 +181,7 @@ const isPrinterIdle = (report: Record<string, unknown>) =>
   typeof report.gcode_state === 'string' &&
   ['IDLE', 'FINISH', 'FAILED'].includes(report.gcode_state);
 
-function confirmsStudioPrint(report: Record<string, unknown>, id: string) {
+function confirmsStudioPrint(report: Record<string, unknown>, job: string) {
   if (!['PREPARE', 'RUNNING', 'PAUSE', 'FINISH'].includes(String(report.gcode_state))) return false;
   return [report.subtask_name, report.gcode_file].some(
     (name) =>
@@ -188,7 +189,7 @@ function confirmsStudioPrint(report: Record<string, unknown>, id: string) {
       name
         .split('/')
         .at(-1)
-        ?.replace(/(?:\.gcode)?\.3mf$|\.gcode$/i, '') === id,
+        ?.replace(/(?:\.gcode)?\.3mf$|\.gcode$/i, '') === job,
   );
 }
 
@@ -229,7 +230,7 @@ export class BambuStudioPrinter implements StudioPrinter {
     throw unsupported();
   }
 
-  async printArtifact(path: string, options: PrintOptions, operationId: string) {
+  async printArtifact(path: string, options: PrintOptions, operationId: string, modelName: string) {
     const slot = options.useAms ? options.amsMapping?.[0] : undefined;
     const source = options.useAms ? String(slot) : 'external';
     if (!this.plan[source])
@@ -247,7 +248,11 @@ export class BambuStudioPrinter implements StudioPrinter {
       throw unsupported();
     const before = await this.checkReady(slot);
     const dir = dirname(path);
-    const artifact = join(dir, operationId + '.gcode.3mf');
+    const job = studioJobName(modelName, operationId);
+    // The GTK chooser can complete a non-ASCII name in a single-file directory.
+    const project = join(dir, 'project');
+    await mkdir(project, { mode: 0o700 });
+    const artifact = join(project, job + '.gcode.3mf');
     const controls = join(dir, 'studio-workflow.json');
     await writeFile(controls, JSON.stringify(this.plan), {
       flag: 'wx',
@@ -315,7 +320,7 @@ export class BambuStudioPrinter implements StudioPrinter {
         );
       }
       if (stdout.trim() !== 'clicked') throw outcomeUnknown();
-      await this.reports.readReport((report) => confirmsStudioPrint(report, operationId), {
+      await this.reports.readReport((report) => confirmsStudioPrint(report, job), {
         reportTimeout: this.settings.STUDIO_TIMEOUT_MS,
       });
     } catch (error) {

@@ -58,6 +58,32 @@ class DriverTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return patcher.start()
 
+    def test_unicode_completion_requires_one_file_and_exact_project_title(self):
+        with TemporaryDirectory() as tmp:
+            job = '部品 (v1).stl-AbCd1234wxyz'
+            path = Path(tmp) / (job + '.gcode.3mf')
+            path.touch()
+            other = Path(tmp) / 'another.gcode.3mf'
+            other.touch()
+            workflow = dict(open=[], submit=dict(title=TITLE))
+            self.assertRaises(driver.ScreenMismatch, driver.load_project, path, workflow)
+            self.xdo.assert_not_called()
+            other.unlink()
+            project = ('1', 'previous.gcode', '11')
+            chooser = ('2', 'Choose one file (3mf):', '11')
+            self.active.side_effect = [project, chooser, chooser, chooser, chooser,
+                                       ('1', job + '.gcode', '11')]
+            with patch.object(driver.time, 'sleep'):
+                session = driver.load_project(path, workflow)
+            self.assertEqual(session['job'], job)
+            self.xdo.assert_has_calls([
+                call('type', '--clearmodifiers', '--', tmp + '/'),
+                call('key', 'Tab'), call('key', 'Return'),
+            ])
+            self.xdo.return_value = ('other-' + job + '.gcode').encode()
+            self.assertRaises(driver.ScreenMismatch, driver.verify_job, '1', '11', job)
+            self.click.assert_not_called()
+
     def test_strict_layout(self):
         for slot in (0, 2, 3):
             for dy, sy in [(0, 0), (6, 12)]:

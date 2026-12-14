@@ -43,8 +43,18 @@ export interface ModelConverter {
 export interface Printer {
   readStatus(): Promise<PrinterStatus>;
   upload(file: FileMetadata, path: string): Promise<{ remotePath: string }>;
-  startPrint(remotePath: string, options: PrintOptions, operationId: string): Promise<void>;
-  printArtifact?(path: string, options: PrintOptions, operationId: string): Promise<void>;
+  startPrint(
+    remotePath: string,
+    options: PrintOptions,
+    operationId: string,
+    modelName: string,
+  ): Promise<void>;
+  printArtifact?(
+    path: string,
+    options: PrintOptions,
+    operationId: string,
+    modelName: string,
+  ): Promise<void>;
   stopPrint(operationId: string): Promise<void>;
 }
 export interface StudioPrinter extends Printer {

@@ -54,11 +54,18 @@ Studio と同じアカウントに機器を登録する。印刷先は最大8台
 
 対応機種の増設は設定だけで行える。新機種では `src/domain/printers.ts` の機種・造形寸法・AMS 構成に加え、対応する Orca のプロファイル準備、3MF の互換性、画面と実機の検証が必要。
 
+### 印刷時のジョブ名
+
+選択したプレートの元ファイル名（例 `ケース v1.2.stl`）を使う。スライス時の表示名を指定しても印刷名は変わらない。文字と数字、半角の空白・ピリオド・ハイフン・アンダースコア・丸括弧を残し、ほかの文字は `_` に置換する。先頭と末尾の空白・ピリオドを除き、空なら `model` とする。拡張子を含め UTF-8 で最大80バイト。長い名前は STL・STEP・STP 拡張子を残して短縮する。
+
+- Studio では同名の再印刷を区別するため、操作 UUID の SHA-256 を Base64url にした先頭12文字を付ける。例えば `ケース v1.2.stl-AbCd1234wxyz.gcode.3mf` を開き、Studio の送信画面には `ケース v1.2.stl-AbCd1234wxyz.gcode` と表示される。[Studio のプロジェクト名](https://github.com/bambulab/BambuStudio/blob/v02.09.02.62/src/slic3r/GUI/Plater.cpp#L19602-L19622)と[送信処理](https://github.com/bambulab/BambuStudio/blob/v02.09.02.62/src/slic3r/GUI/Jobs/PrintJob.cpp#L185-L246)を参照。元ファイル名は Bambu Cloud に送られる。Handy や本体での省略・拡張子の表示はクライアントに依存する。
+- LAN では MQTT の `project_file` コマンドの `subtask_name` に識別子なしのファイル名を設定する。FTPS のパスは結果 UUID、ACK の照合は従来どおり `sequence_id` を使う。MQTT の診断ログから `subtask_name` は除外する。
+
 ### Studio画面の登録と読み込み確認
 
 Studio の公開 CLI はファイル読込・スライス・書き出しを扱うため、印刷ダイアログは専用 X11 セッションから操作する。画面登録は同じログイン、言語、倍率、解像度、テーマ、プリンター、AMS 構成で採取する。[公式CLI](https://github.com/bambulab/BambuStudio/wiki/Command-Line-Usage)
 
-1. 保存済みの単色PLA 3MF に対して `python3 scripts/append-plate.py --studio-plate INPUT OUTPUT PLATE 209715200` を実行する。 `OUTPUT` は操作 UUID と同じ形式の `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.gcode.3mf` とする。Studio で開き、再スライスせず選択プレートの層数・時間・材料が表示されることを確認する。
+1. 保存済みの単色PLA 3MF に対して `python3 scripts/append-plate.py --studio-plate INPUT OUTPUT PLATE 209715200` を実行する。 `OUTPUT` は空の専用ディレクトリ内に上記形式の名前で作成する。日本語などを含む場合は GTK のファイル名補完を使うので、ほかの項目を置かない。Studio で開き、再スライスせず選択プレートの層数・時間・材料が表示されることを確認する。
 2. Studio の **Print plate** から **Send print job** を開き、プリンター、供給元、ベッドレベリング有効、他のキャリブレーションとタイムラプス無効を確認する。登録中は **Send** を押さない。印刷ジョブをキューに追加するUIや、プリンターのストレージへ保存するUIは使わない。
 3. 各クリックの直前状態を採取する。ドライバーはウィンドウタイトル、寸法、指定矩形の RGB ピクセルを照合する。採取時はマウスポインターを対象領域から外す。矩形はウィンドウ左上を原点とし、対象ボタンを含む部分を選ぶ。変動するサムネイル、推定時間、ジョブ名、時計は避ける。
 
@@ -76,10 +83,10 @@ python3 scripts/studio-print.py fingerprint X Y 幅 高さ
 | `steps`    | ファイル読込後のクリック順。最初の `title` は `$job` とし、Print plate ボタンを登録する。続けて必要に応じプリンターと該当トレイの選択操作を登録する |
 | `submit`   | 最後の `Send print job` ウィンドウ。選択プリンター名、割当済み供給元、各オプションの状態、有効な Send ボタンを含めて4個以上の照合矩形を登録する     |
 
-`open`・`steps` の各項目と `submit` は `title`・`size`・`anchors`・`point` を持つ。 `size` は `[幅, 高さ]`、`anchors` は `fingerprint` の出力の `anchor` だけを並べた配列、`point` は照合矩形内の `[x, y]`。Studio の状態によって選択ボタンや割当結果の表示が変わるときは、誤った印刷先や供給元で同じ照合結果にならない領域を選ぶ。読込直後のプロジェクト名は操作UUIDで照合する。 GTK ポップアップの照合は `xwininfo -root -tree` でポップアップのウィンドウIDを確認して、`fingerprint --popup WINDOW X Y 幅 高さ` を使う。 ポップアップの寸法が複数になる場合は、全寸法で同じ照合矩形が使えることを確認し、`alternateSizes` に追加の寸法を登録できる。
+`open`・`steps` の各項目と `submit` は `title`・`size`・`anchors`・`point` を持つ。 `size` は `[幅, 高さ]`、`anchors` は `fingerprint` の出力の `anchor` だけを並べた配列、`point` は照合矩形内の `[x, y]`。Studio の状態によって選択ボタンや割当結果の表示が変わるときは、誤った印刷先や供給元で同じ照合結果にならない領域を選ぶ。読込直後のタイトルは識別子と `.gcode` を含むジョブ名全体で照合する。 GTK ポップアップの照合は `xwininfo -root -tree` でポップアップのウィンドウIDを確認して、`fingerprint --popup WINDOW X Y 幅 高さ` を使う。 ポップアップの寸法が複数になる場合は、全寸法で同じ照合矩形が使えることを確認し、`alternateSizes` に追加の寸法を登録できる。
 
 4. Studio をメイン画面に戻してから `python3 scripts/studio-print.py prepare PLAN SUPPLY OUTPUT` を実行する。`prepared` が出たら、選んだ機器・材料・設定が画面に表示されることを確認して `python3 scripts/studio-print.py cancel PLAN SUPPLY OUTPUT` で閉じる。いずれも印刷を開始しない。画面登録・Studio/Plug-in 更新・AMS 構成変更のたびにこの確認を行う。
-5. 実機試験は、ベッドが空であること、対象機器、ノズル、スライス済み枚、外部スプール/AMSトレイを確認し、明示的な指示を受けたときに1回だけプレビューの印刷ボタンから行う。通常モードと Handy の表示、実機が選択した供給元、実機に表示された操作 UUID、開始、終了を記録する。確認結果は [Issue #1](https://github.com/hapo31/pi_wedge/issues/1) に残す。
+5. 実機試験は、ベッドが空であること、対象機器、ノズル、スライス済み枚、外部スプール/AMSトレイを確認し、明示的な指示を受けたときに1回だけプレビューの印刷ボタンから行う。Studio・Handy・本体で元ファイル名と識別子の表示を比較し、実機が選択した供給元、受付、開始、終了を記録する。確認結果は [Issue #1](https://github.com/hapo31/pi_wedge/issues/1) に残す。
 
 ### AMS の初期割り当てと位置ずれ
 
@@ -92,15 +99,15 @@ python3 scripts/studio-print.py fingerprint X Y 幅 高さ
 - `printerAnchor` と `slotAnchor` は `submit.anchors` 内のプリンター名と割り当て済み材料欄のインデックス（0始まり）。材料欄にはスロット表記と選択操作の全矩形を含める。各供給元の `submit` は材料欄のハッシュだけを変え、`amsDialog` を共通にする。
 - `offsets` は通常配置からの縦位置の差を [プリンター欄, 材料欄] の順にピクセルで登録する（上下32px以内、最大3組）。通常配置は自動で含む。実際に確認した組だけを登録する。上の例は [Studio 2.9.2 の P2S 画面](https://github.com/hapo31/pi_wedge/issues/1#issuecomment-7650340088) に対応する。
 - 選択前は全登録スロットの送信画面と照合し、全矩形が一致する配置とスロットが一意のときだけ材料欄のクリック位置を補正する。選択後と送信直前は通常配置で指定スロットを含む全矩形の一致が必要。Send の位置は補正しない。
-- 準備に失敗したときは、同一 PID・プロジェクト・操作 UUID・ダイアログで既知の画面を確認できた場合に限り閉じて1回だけ開き直す。再度失敗した場合も同じ条件で閉じる。別ジョブ、未登録の画面、ポップアップが残る場合は操作を止める。送信後の自動再送は行わない。
+- 準備に失敗したときは、同一 PID・プロジェクト・ジョブ名・ダイアログで既知の画面を確認できた場合に限り閉じて1回だけ開き直す。再度失敗した場合も同じ条件で閉じる。別ジョブ、未登録の画面、ポップアップが残る場合は操作を止める。送信後の自動再送は行わない。
 
-`studio_preparation_failed` のログで失敗箇所を確認できる。起動画面は `main`、ファイル読込は `file`、Print plate は `plate`、印刷画面の表示は `dialog`、初期割り当ては `ams`、候補選択は `popup`、選択結果は `verify`。画面が残った場合は、未送信であることと操作 UUID を確認してから手動で閉じる。
+`studio_preparation_failed` のログで失敗箇所を確認できる。起動画面は `main`、ファイル読込は `file`、Print plate は `plate`、印刷画面の表示は `dialog`、初期割り当ては `ams`、候補選択は `popup`、選択結果は `verify`。画面が残った場合は、未送信であることと識別子を含むジョブ名を確認してから手動で閉じる。
 
 ### 送信時の確認
 
 Studio モードでは登録した供給元のみが選べる。選択した機器から通信前に AMS の装填・材料・色を取得し、送信直前に再確認する。単色 PLA、標準 AMS・AMS Lite と外部スプールを対象とし、AMS HT・多色・専用オプションの変更・停止 API・転送専用 API は対象外。印刷停止は Studio または実機から行う。
 
-開始操作は SQLite の操作 UUID で直列化する。Studio には操作 UUID をジョブ名として渡し、同じ機器から一致するジョブ名またはファイル名と開始済みの状態を得た場合に `accepted` とする。GUI の送信表示だけの場合や通信断で照合できない場合は `unknown` とし、再送しない。 `unknown` は管理者が実機を確認して解決する。公式 Plug-in 内部の再試行と通常モードでの実機開始・受付照合は検証記録を参照する。
+開始操作は SQLite の操作 UUID で直列化する。同じ機器から開始済みの状態を得て、`subtask_name` または `gcode_file` が識別子を含むジョブ名と完全一致した場合に `accepted` とする。比較時はディレクトリと末尾の `.gcode`・`.3mf`・`.gcode.3mf` を除く。GUI の送信表示だけの場合や通信断で照合できない場合は `unknown` とし、再送しない。 `unknown` は管理者が実機を確認して解決する。公式 Plug-in 内部の再試行と通常モードでの実機開始・受付照合は検証記録を参照する。
 
 ## Handyとの併用とBambu Connect
 

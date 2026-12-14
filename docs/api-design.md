@@ -56,6 +56,8 @@ STLは三角形100万個以下とし、座標は有限値を要求する。ASCII
 ジョブ状態: queued→running→succeeded|failed。succeeded時だけresultFileIdが参照可能。エラーはcode/message、推定時間/材料は未取得時null。スライス結果本体は直接返さない。
 印刷操作: pending→accepted|failed|unknown。MQTT ACKはコマンド受付で、造形完了ではない。Idempotency-Keyは恒久保存、同一内容なら以前の結果を返し、別内容は409。pending/unknownの再送はしない。結果不明時はプリンター画面で確認してから新しい操作を判断する。
 
+印刷時は選択プレートの元モデルのファイル名をジョブ名に使う。スライス時の表示名は使わない。Studio では操作ごとの識別子を末尾に付けて Bambu Cloud に送る。LAN では MQTT の `subtask_name` に設定し、FTPS 転送先は結果 UUID のままとする。命名規則は[印刷時のジョブ名](printer.md#印刷時のジョブ名)を参照。
+
 停止APIはBearer・UUIDのIdempotency-Key・空のJSONオブジェクト`{}`を必須とし、本文の未知キーを拒否する。ファイルを転送せず、固定のprint.stopを送る。停止結果は`{id, action: "stop", state, createdAt, error}`。pending→accepted|failed|unknown、HTTP 200/502/504は開始と同じ。acceptedは停止要求の受付で、完全停止の確認ではない。GET operationsとPOST resolveは開始・停止双方の操作を返す。停止しても開始操作の受付履歴を書き換えない。
 
 キーは開始・停止で共有する名前空間とし、同じキーを別の動作に使うと409。同じキーの再呼出しは保存した状態を返し、pending/unknownを再送しない。未解決の開始があっても、実行中の転送・MQTT交換がなければ明示的停止を受け付ける。未解決の停止があると新しい停止・開始キーを409で拒否し、実機確認後に既存resolveで解決する。プリンター操作は直列なので、他の通信処理中は停止もprinter_busyで拒否する。起動時のpending停止はunknownに復旧する。
@@ -65,13 +67,13 @@ ACKは同一sequence_idと結果で照合し、commandが省略された応答�
 
 ### Studioモード
 
-状態・AMS・受付照合は [専用サービス](printer.md#クラウド状態サービスの導入) と公式プラグインのクラウド経路を使う。本体への LAN 接続は行わない。機器ごとの完全な状態通知だけを使い、送信後に操作 UUID を確認する間も再要求は状態読取に限る。
+状態・AMS・受付照合は [専用サービス](printer.md#クラウド状態サービスの導入) と公式プラグインのクラウド経路を使う。本体への LAN 接続は行わない。機器ごとの完全な状態通知だけを使い、送信後にジョブ名を確認する間も再要求は状態読取に限る。
 
 ヘッダー用の `GET /printers/status` はUUID不要。登録順に最大8台の `name` と `state` だけを配列で返す。Studio印刷が無効なら空配列。各機器のクラウド状態を並行して読み、印刷開始前の待機判定と同じ `IDLE`・`FINISH`・`FAILED` は `ready`、他の動作中の状態は `busy`、状態を取得できない機器は `offline` とする。進行中の読取と取得後5秒間の結果をブラウザ間で共有する。AMS情報や機器識別子は返さず、印刷前の確認には使わない。
 
 Studio モードのAMS状態取得は printerId クエリ、印刷は options.printerId（ブラウザ本文では printerId）で印刷先を選ぶ。公開プレビューの状態取得はスライスと同じ機種に限る。「印刷開始」で確認ダイアログを開いてから、選択した印刷先の最新状態を取得する。例は {"printerId":"workshop-p2s","useAms":true,"amsMapping":[5]}。AMS の番号は 4 × ユニット番号 + トレイ番号で、外部スプールは useAms:false とする。印刷には 1 枚の単色 PLA スライスを送る。
 
-Studio モードの印刷結果は、受付を対象機器のテレメトリで操作 UUID と照合できた場合に accepted、送信後に照合できない場合に unknown とする。GET /preview/{uuid}/print/{operationId} は操作の成果物と選択枚が一致する場合にだけ記録を返す。実機確認後の管理者 resolve の結果も反映する。Studio は転送専用 API、停止 API、既定以外の印刷オプションに 409 printer_operation_unsupported を返す。未登録の供給元は studio_supply_unsupported。画面の一致を確認できない時は studio_preparation_failed を返す。設定は[Studioバックエンド](printer.md#bambu-studioバックエンド)を参照。
+Studio モードの印刷結果は、受付を対象機器のテレメトリで操作ごとのジョブ名と照合できた場合に accepted、送信後に照合できない場合に unknown とする。GET /preview/{uuid}/print/{operationId} は操作の成果物と選択枚が一致する場合にだけ記録を返す。実機確認後の管理者 resolve の結果も反映する。Studio は転送専用 API、停止 API、既定以外の印刷オプションに 409 printer_operation_unsupported を返す。未登録の供給元は studio_supply_unsupported。画面の一致を確認できない時は studio_preparation_failed を返す。設定は[Studioバックエンド](printer.md#bambu-studioバックエンド)を参照。
 
 ## 使用例
 

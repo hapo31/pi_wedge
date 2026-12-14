@@ -110,6 +110,10 @@ def popup_candidates(pid, title):
             continue
 
 
+def matches_job(title, job):
+    return bool(job) and title.strip() == job + '.gcode'
+
+
 def step_window(window, title, step, pid, project, job=None):
     if step.get('popup'):
         matches = []
@@ -121,7 +125,7 @@ def step_window(window, title, step, pid, project, job=None):
         require(len(matches) == 1)
         return matches[0]
     if step['title'] in ('$project', '$job'):
-        require(window == project and (step['title'] == '$project' or (job and job in title)))
+        require(window == project and (step['title'] == '$project' or matches_job(title, job)))
         title = step['title']
     return check(window, title, step)
 
@@ -169,7 +173,7 @@ def identify_ams(image, plan):
 
 def verify_job(project, pid, job):
     require(studio_pid(project) == pid)
-    require(job in xdo('getwindowname', project).decode())
+    require(matches_job(xdo('getwindowname', project).decode(), job))
 
 
 def dialog_state(window, title, session, plan):
@@ -202,7 +206,7 @@ def dismiss(session, plan, supply):
     xdo('key', 'Escape')
 
     def restored(wid, name):
-        require(wid == session['project'] and session['job'] in name)
+        require(wid == session['project'] and matches_job(name, session['job']))
         return wid
 
     wait_for(restored, pid)
@@ -256,6 +260,11 @@ def prepare_ams(session, plan, supply):
 
 
 def load_project(path, workflow):
+    # xdotool cannot reliably type Unicode with the dedicated X11 keymap.
+    # Let GTK complete the only entry, then verify the full loaded title.
+    complete = not path.name.isascii()
+    if complete:
+        require(list(path.parent.iterdir()) == [path])
     with stage('main'):
         window, title, pid = active()
         file_dialog = 'Choose one file (3mf):'
@@ -269,15 +278,20 @@ def load_project(path, workflow):
         return wid
 
     dialog = wait_for(chooser, pid)
-    require(active()[0] == dialog)
+    require(active() == (dialog, file_dialog, pid))
     xdo('key', 'ctrl+l')
-    xdo('type', '--clearmodifiers', '--', path)
-    require(active()[0] == dialog)
+    xdo('type', '--clearmodifiers', '--', str(path.parent) + '/' if complete else path)
+    if complete:
+        time.sleep(0.65)
+        require(active() == (dialog, file_dialog, pid))
+        xdo('key', 'Tab')
+        time.sleep(0.30)
+    require(active() == (dialog, file_dialog, pid))
     xdo('key', 'Return')
     job = path.name.removesuffix('.gcode.3mf')
 
     def opened(wid, name):
-        require(wid == window and job in name)
+        require(wid == window and matches_job(name, job))
         return wid
 
     wait_for(opened, pid)
@@ -364,7 +378,8 @@ def main():
     with open(plan) as source:
         workflows = json.load(source)
     path = Path(artifact)
-    require(re.fullmatch(r'[a-f0-9-]{36}\.gcode\.3mf', path.name) and path.is_file())
+    require(re.fullmatch(r'(?![. ])[\w .()-]+-[a-zA-Z0-9_-]{12}\.gcode\.3mf', path.name)
+            and len(path.name.encode()) <= 103 and path.is_file())
     marker = path.with_suffix('.prepared.json')
     if mode == 'prepare':
         prepare(path, workflows, supply, marker)

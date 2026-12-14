@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { BambuStudioPrinter, studioPrinters } from '../src/adapters/studio-printer.js';
+import { printName, studioJobName } from '../src/adapters/print-name.js';
 import { CommandError, ProcessRunner } from '../src/adapters/command.js';
 import { parsePrinterStatus } from '../src/adapters/printer-status.js';
 import { PrinterService } from '../src/services/printer.js';
@@ -21,6 +22,20 @@ const report = {
     ],
   },
 };
+
+it('keeps model filenames bounded and distinguishes operations even with a shared UUID prefix', () => {
+  const id = '11111111-2222-4333-8444-555555555555';
+  const name = '取付部 (v1.2).STP';
+  const first = studioJobName(name, id);
+  expect(first).toMatch(/^取付部 \(v1\.2\)\.STP-[a-zA-Z0-9_-]{12}$/);
+  expect(studioJobName(name, id)).toBe(first);
+  expect(studioJobName(name, id.slice(0, -1) + '6')).not.toBe(first);
+  expect(printName('.. /a:b?*\n\u202e.stl')).toBe('_a_b____.stl');
+  expect(printName('...')).toBe('model');
+  const long = studioJobName('部品'.repeat(50) + '.step', id);
+  expect(Buffer.byteLength(long + '.gcode')).toBeLessThan(100);
+  expect(long).toMatch(/^[部品]+\.step-[a-zA-Z0-9_-]{12}$/);
+});
 
 it('checks the X11 driver with synthetic dialogs and mocked input', async () => {
   await new ProcessRunner(5000).run(
@@ -276,6 +291,7 @@ it('exposes compatible destinations, reads the selected printer and persists a s
       expect.stringMatching(/artifact\.gcode\.3mf$/),
       expect.objectContaining({ ...options, plate: 1 }),
       key,
+      'studio.stl',
     );
     expect(studio.upload).not.toHaveBeenCalled();
     expect(studio.startPrint).not.toHaveBeenCalled();
@@ -300,6 +316,9 @@ it.each([
   ['blocked', '', 'studio_preparation_failed'],
   ['clicked', 'unrelated', 'printer_outcome_unknown'],
   ['clicked', 'exact', undefined],
+  ['clicked', 'path', undefined],
+  ['clicked', 'previous', 'printer_outcome_unknown'],
+  ['clicked', 'untagged', 'printer_outcome_unknown'],
   ['prepared', 'changed', 'ams_slot_unavailable'],
   ['failure', 'popup', 'studio_preparation_failed'],
   ['failure', 'raw', 'studio_preparation_failed'],
@@ -309,13 +328,21 @@ it.each([
     const c = await setup();
     try {
       const id = randomUUID();
+      const name = '治具 V1.2.stl';
+      const expected = studioJobName(name, id);
       let reads = 0;
       const readReport = vi.fn(async (match?: (p: Record<string, unknown>) => boolean) => {
         if (++reads === 2 && ack === 'changed') return { ...report, ams: {} };
         if (!match || match(report)) return report;
+        const names: Record<string, string> = {
+          exact: expected + '.gcode',
+          previous: studioJobName(name, randomUUID()),
+          untagged: name,
+        };
         const job = {
           gcode_state: 'RUNNING',
-          subtask_name: ack === 'exact' ? id : 'another-job-' + id,
+          subtask_name: names[ack] ?? 'another-job-' + expected,
+          gcode_file: ack === 'path' ? '/cache/' + expected + '.gcode.3mf' : '',
         };
         if (match(job)) return job;
         throw new AppError('printer_status_unavailable', 'No matching report', 502);
@@ -352,6 +379,7 @@ it.each([
         join(c.dir, 'artifact.gcode.3mf'),
         PrintOptionsSchema.parse({ printerId: 'p2s', useAms: true, amsMapping: [5], plate: 2 }),
         id,
+        name,
       );
       if (errorCode) await expect(job).rejects.toMatchObject({ code: errorCode });
       else await expect(job).resolves.toBeUndefined();
@@ -372,7 +400,10 @@ it.each([
         ...(['blocked', 'clicked'].includes(click) ? ['submit'] : []),
         ...(['blocked', 'prepared'].includes(click) ? ['cancel'] : []),
       ]);
-      expect(run.mock.calls[0]?.[1].slice(3, 5)).toEqual([join(c.dir, id + '.gcode.3mf'), '2']);
+      expect(run.mock.calls[0]?.[1].slice(3, 5)).toEqual([
+        join(c.dir, 'project', expected + '.gcode.3mf'),
+        '2',
+      ]);
       expect(readReport).toHaveBeenCalledTimes(
         click === 'clicked' ? 3 : click === 'failure' ? 1 : 2,
       );

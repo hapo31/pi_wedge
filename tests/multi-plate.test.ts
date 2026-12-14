@@ -175,6 +175,7 @@ describe('persistent multi-plate previews', () => {
       expect.any(String),
       expect.objectContaining({ plate: 3 }),
       key,
+      'plates.stl',
     );
     expect(
       (await c.app.request(`/preview/${data.plateId}/print?previewId=${id}`, request)).status,

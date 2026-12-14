@@ -1,3 +1,4 @@
+import { printName } from './print-name.js';
 import { randomUUID } from 'node:crypto';
 import { parsePrinterStatus } from './printer-status.js';
 import { Client as FtpClient } from 'basic-ftp';
@@ -123,14 +124,19 @@ export class BambuLanPrinter implements Printer {
       ftp.close();
     }
   }
-  async startPrint(remotePath: string, options: PrintOptions, operationId: string) {
+  async startPrint(
+    remotePath: string,
+    options: PrintOptions,
+    operationId: string,
+    modelName: string,
+  ) {
     return this.dispatchCommand(
       operationId,
       'project_file',
       {
         param: `Metadata/plate_${options.plate}.gcode`,
         url: `ftp://${remotePath}`,
-        subtask_name: operationId,
+        subtask_name: printName(modelName),
         bed_type: 'textured_plate',
         bed_leveling: options.bedLeveling,
         flow_cali: options.flowCalibration,
@@ -246,7 +252,6 @@ export class BambuLanPrinter implements Printer {
       'command',
       'param',
       'url',
-      'subtask_name',
       'bed_type',
       'bed_leveling',
       'flow_cali',

@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Printer, StudioPrinter } from '../domain/contracts.js';
 import type {
+  FileMetadata,
   PrintRequestOptions,
   PrintOperation,
   StopPrintOperation,
@@ -103,6 +104,16 @@ export class PrinterService {
       file.sliceOptions?.printerProfile ?? 'a1-mini-0.4',
     );
     return { file, printer };
+  }
+  private modelName(file: FileMetadata, plate: number) {
+    // An appended result can also print an earlier plate from its combined 3MF.
+    if (file.parentId && plate !== file.plate) {
+      const group = this.files.repository.plateSetForFile(file.parentId);
+      const preview =
+        group && this.files.repository.previews(group.id).find((p) => p.plate === plate);
+      if (preview) file = this.files.metadata(preview.fileId);
+    }
+    return this.files.metadata(file.sourceModelId!).name;
   }
   private async withFile<T>(id: string, fn: (path: string) => Promise<T>) {
     const root = resolve(this.dataDir, 'printer-tmp');
@@ -229,14 +240,15 @@ export class PrinterService {
         await this.withFile(fileId, async (path) => {
           if (!(await listPlates(path)).includes(options.plate))
             throw new AppError('plate_not_found', 'Plate does not exist', 404);
+          const modelName = this.modelName(file, options.plate);
           if (printer.printArtifact) {
             dispatched = true;
-            await printer.printArtifact(path, options, key);
+            await printer.printArtifact(path, options, key, modelName);
             return;
           }
           const { remotePath } = await printer.upload(file, path);
           dispatched = true;
-          await printer.startPrint(remotePath, options, key);
+          await printer.startPrint(remotePath, options, key, modelName);
         });
         operation.state = 'accepted';
       } catch (error) {

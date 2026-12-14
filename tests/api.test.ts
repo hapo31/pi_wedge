@@ -176,6 +176,10 @@ describe('API validation and OpenAPI contract', () => {
       'multipart/form-data',
     ]);
     expect(spec.paths['/api/printer/print'].post.description).toContain('PHYSICAL SIDE EFFECT');
+    for (const path of ['/api/printer/print', '/preview/{uuid}/print']) {
+      expect(spec.paths[path].post.description).toContain('source model filename');
+      expect(spec.paths[path].post.description).toContain('operation-specific suffix');
+    }
     expect(spec.paths['/api/printer/print'].post.parameters).toContainEqual(
       expect.objectContaining({ in: 'header', name: 'Idempotency-Key', required: true }),
     );

@@ -545,7 +545,7 @@ export function registerPreviewRoutes(
       security: [],
       summary: 'Start the previewed print after explicit browser confirmation',
       description:
-        'PHYSICAL SIDE EFFECT: transfers the chosen plate, heats and moves the printer. Same-origin POST with an Idempotency-Key UUID, after browser confirmation. Studio mode requires application/json with printerId and useAms. If useAms is true, amsMapping contains one slot (4 × unit + tray). LAN mode also accepts an empty body for external-spool defaults. Query previewId selects the confirmed plate. pending → accepted/failed/unknown. Studio acceptance requires telemetry identifying the operation UUID. Repeat the same key to retrieve its prior result.',
+        'PHYSICAL SIDE EFFECT: transfers the chosen plate, heats and moves the printer. Same-origin POST with an Idempotency-Key UUID, after browser confirmation. Studio mode requires application/json with printerId and useAms. If useAms is true, amsMapping contains one slot (4 × unit + tray). LAN mode also accepts an empty body for external-spool defaults. Query previewId selects the confirmed plate. pending → accepted/failed/unknown. The job name uses the source model filename. Studio sends it to Bambu Cloud with an operation-specific suffix and requires matching job telemetry for acceptance. Repeat the same key to retrieve its prior result.',
       request: {
         params,
         query: PreviewSelectionQuery,

@@ -218,13 +218,14 @@ describe('Bambu TLS/MQTT/FTPS transport mocks', () => {
   }
   it('subscribes before publishing, checks idle, sets print options, waits for matching ACK and closes', async () => {
     const p = printer();
-    await p.adapter.startPrint('/uuid.gcode.3mf', options, randomUUID());
+    await p.adapter.startPrint('/uuid.gcode.3mf', options, randomUUID(), '台座.step');
     expect(p.client.subscribeAsync).toHaveBeenCalledWith('device/SERIAL/report', { qos: 1 });
     expect(p.client.published[1]).toMatchObject({
       print: {
         command: 'project_file',
         url: 'ftp:///uuid.gcode.3mf',
         param: 'Metadata/plate_1.gcode',
+        subtask_name: '台座.step',
         bed_leveling: true,
         use_ams: false,
       },
@@ -237,26 +238,33 @@ describe('Bambu TLS/MQTT/FTPS transport mocks', () => {
   });
   it('rejects busy, records definite rejection and treats lost ACK as unknown', async () => {
     const busy = printer('busy');
-    await expect(busy.adapter.startPrint('/x', options, randomUUID())).rejects.toMatchObject({
+    await expect(
+      busy.adapter.startPrint('/x', options, randomUUID(), '台座.step'),
+    ).rejects.toMatchObject({
       code: 'printer_busy',
     });
     expect(busy.client.published).toHaveLength(1);
     await expect(
-      printer('reject').adapter.startPrint('/x', options, randomUUID()),
+      printer('reject').adapter.startPrint('/x', options, randomUUID(), '台座.step'),
     ).rejects.toMatchObject({ code: 'printer_rejected' });
     await expect(
-      printer('timeout').adapter.startPrint('/x', options, randomUUID()),
+      printer('timeout').adapter.startPrint('/x', options, randomUUID(), '台座.step'),
     ).rejects.toMatchObject({ code: 'printer_outcome_unknown', status: 504 });
   });
   it('accepts a correlated ACK without command, normalizes result case and removes exchange listeners', async () => {
     const p = printer('minimal-ack');
-    await p.adapter.startPrint('/uuid.gcode.3mf', options, randomUUID());
+    await p.adapter.startPrint('/uuid.gcode.3mf', options, randomUUID(), '台座.step');
     expect(p.client.published).toHaveLength(2);
     expect(p.client.listenerCount('message')).toBe(0);
     expect(p.client.listenerCount('close')).toBe(0);
     expect(p.client.listenerCount('error')).toBe(1);
     await expect(
-      printer('error-ack').adapter.startPrint('/uuid.gcode.3mf', options, randomUUID()),
+      printer('error-ack').adapter.startPrint(
+        '/uuid.gcode.3mf',
+        options,
+        randomUUID(),
+        '台座.step',
+      ),
     ).rejects.toMatchObject({ code: 'printer_rejected' });
   });
   it('logs unmatched reports and ACKs while withholding credentials and arbitrary telemetry', async () => {
@@ -285,7 +293,7 @@ describe('Bambu TLS/MQTT/FTPS transport mocks', () => {
     };
     const id = randomUUID();
     try {
-      await p.adapter.startPrint('/uuid.gcode.3mf', options, id);
+      await p.adapter.startPrint('/uuid.gcode.3mf', options, id, 'private-model.stl');
       const entries = logs.mock.calls.map(([line]) => JSON.parse(line as string));
       expect(entries).toContainEqual(
         expect.objectContaining({
@@ -319,6 +327,7 @@ describe('Bambu TLS/MQTT/FTPS transport mocks', () => {
         'SERIAL',
         '192.168.1.2',
         'other:password',
+        'private-model.stl',
         'hidden-access-code',
         'hidden-password',
       ])

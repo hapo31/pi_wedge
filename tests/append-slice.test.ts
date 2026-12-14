@@ -93,7 +93,8 @@ describe('append slices to a root preview UUID', () => {
     expect(await readdir(join(c.dir, 'tmp'))).toEqual([]);
   });
   it('defaults authenticated print to the appended result plate and compares resolved idempotent options', async () => {
-    const { c, model, root } = await context();
+    const { c, root } = await context();
+    const model = await c.files.upload(new File([MODEL], '追加.stl'));
     const child = await c.jobs.createWithParent(
       model.id,
       SliceOptionsSchema.parse({}),
@@ -110,6 +111,7 @@ describe('append slices to a root preview UUID', () => {
       expect.any(String),
       expect.objectContaining({ plate: 2 }),
       key,
+      '追加.stl',
     );
     const repeated = await c.app.request(
       '/api/printer/print',
@@ -138,6 +140,7 @@ describe('append slices to a root preview UUID', () => {
       expect.any(String),
       expect.objectContaining({ plate: 1 }),
       explicitKey,
+      'root.stl',
     );
     expect(c.adapter.startPrint).toHaveBeenCalledTimes(2);
     const legacyKey = randomUUID();
@@ -150,6 +153,7 @@ describe('append slices to a root preview UUID', () => {
       expect.any(String),
       expect.objectContaining({ plate: 1 }),
       legacyKey,
+      'root.stl',
     );
   });
   it('returns BadRequest with the root parentId before uploading when a child is specified', async () => {
