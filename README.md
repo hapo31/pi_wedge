@@ -44,7 +44,7 @@ MCPクライアントには `http://サーバーのLAN-IP:3000/mcp` をStreamabl
 
 開発用UIは `npm run dev:web`。実ブラウザ検証はAPIサーバー起動後 `npx playwright install --with-deps chromium` と `npm run test:e2e`。ブラウザ試験はUSB・プリンターのAPIをモックする。実スライス検証は `npm run test:slice -- model.stl model.step`（モデルと成果物を保存する）。同じDATA_DIRのサーバーを停止するか、検証専用DATA_DIRを指定して実行する。
 
-プレビューのプリンタードロップダウンでA1 mini / P2Sを選ぶと、その機種向けに再スライスする。元の結果は保持する。APIでは`options.printerProfile`に`a1-mini-0.4`（既定）または`p2s-0.4`を指定する。P2S成果物もUSBへの書き込み・ダウンロードに対応する。LAN印刷APIはA1 mini向け。
+プレビューの「プリンター」でスライス対象と印刷先をまとめて選ぶ。機種を変えると再スライスし、同じ機種の別のプリンターを選ぶと印刷先だけが変わる。元の結果は保持する。APIでは`options.printerProfile`に`a1-mini-0.4`（既定）または`p2s-0.4`を指定する。P2S成果物もUSBへの書き込み・ダウンロードに対応する。LAN印刷APIはA1 mini向け。
 
 ## プレートとUSB書き込み
 
@@ -66,7 +66,7 @@ LANバックエンドの停止APIは`POST /api/printer/stop`（Bearer・Idempote
 
 造形完了・品質、停止REST API経由の実機キャンセル、AMS供給・複数プレートの実印刷、Pi 5の最大入力性能、実スマートフォンでの受入れは未検証。[検証記録・残る受入れ確認 #10](https://github.com/hapo31/pi_wedge/issues/10)で管理する。
 
-Studioバックエンドは実験的なオプション。公式Studio 2.9.2、Network Plug-in、専用X11セッションと印刷画面の登録が必要。公式 Network Plug-in を使うクラウド状態サービスを用意し、A1 mini / P2S を合計8台まで登録できる。状態・AMS・受付照合にもクラウドを使用し、本体との LAN 通信は行わない。同じ機種が複数ある場合は印刷の確認画面で印刷先を選ぶ。[Studioの設定と検証手順](docs/printer.md#bambu-studioバックエンド)を参照。
+Studioバックエンドは実験的なオプション。公式Studio 2.9.2、Network Plug-in、専用X11セッションと印刷画面の登録が必要。公式 Network Plug-in を使うクラウド状態サービスを用意し、A1 mini / P2S を合計8台まで登録できる。状態・AMS・受付照合にもクラウドを使用し、本体との LAN 通信は行わない。印刷の確認画面には選択した機器名が表示される。[Studioの設定と検証手順](docs/printer.md#bambu-studioバックエンド)を参照。
 
 Bambu Connectを使う場合は、通常モードのままWindows/Macへ成果物をダウンロードして手動で開く。[手順と制約](docs/printer.md#handyとの併用とbambu-connect)、[調査・未確認事項 #1](https://github.com/hapo31/pi_wedge/issues/1)を参照。
 

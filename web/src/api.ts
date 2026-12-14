@@ -15,10 +15,12 @@ export type Operation = {
   state: 'pending' | 'accepted' | 'failed' | 'unknown';
   error: { code: string; message: string } | null;
 };
+export type PrinterChoice = Pick<PrintTarget, 'id' | 'name' | 'profile'>;
 export type PreviewData = {
   file: Metadata;
   displayName: string;
   printerEnabled: boolean;
+  printerChoices?: PrinterChoice[];
   printTargets?: PrintTarget[];
   printerProfile?: PrinterProfile;
   plate: number;

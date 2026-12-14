@@ -39,7 +39,7 @@ OpenAPI 3.1 `/openapi.json` が機械可読の正本。Swagger `/docs` はロー
 
 `SliceOptions.printerProfile`は`a1-mini-0.4`（既定、180mm）または`p2s-0.4`（256mm、255mmモデル対応）。`GET /api/profiles`は両方を返す。全プレートは同一機種を使用し、不一致の追加は409 `printer_profile_mismatch`。現在のLAN印刷はA1 mini向けで、P2S成果物のupload/printは同じ409で副作用前に拒否する。
 
-ブラウザの GET /preview/{uuid}/data はスライスの機種と、Studio モードで同じ機種に登録された印刷先の id、name、profile、amsSlots、externalSpool を返す。既存成果物の機種既定値は A1 mini。
+ブラウザの GET /preview/{uuid}/data はスライスの機種を返す。Studio モードでは選択用の `printerChoices` に登録済みの最大8台の id、name、profile を返す。印刷可能な `printTargets` は現在のスライスと同じ機種に限り、amsSlots と externalSpool を含む。異なる機種への変更は再スライス後に新しい結果の printTargets と照合する。既存成果物の機種既定値は A1 mini。
 
 `POST /preview/{uuid}/slices?previewId=...`は同一Origin・Content-Type application/json・1KiB以内の厳密な`{"printerProfile":"p2s-0.4"}`を受け付ける。Originなし/不一致は403。保存済み元モデルと設定を再利用し、機種だけを変更した独立ジョブを202で返す。任意モデルID、CLI引数、他の設定は受け付けない。通常の単一スライスキューと上限を適用する。`GET /preview/{uuid}/slices/{jobId}?previewId=...`で同じ元モデルのジョブの`id/state/resultFileId/error`だけを取得する。別モデルは404、キュー上限は409、再利用できる元モデル/設定なしは409。元のプレート集合を変更せず、印刷・転送は行わない。画面から離れても受け付け済みジョブは続行する。
 

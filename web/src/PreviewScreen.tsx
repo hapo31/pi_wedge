@@ -1,11 +1,8 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 const Viewer = lazy(() => import('./Viewer.js').then((module) => ({ default: module.Viewer })));
-import {
-  PRINTER_PROFILES,
-  PRINTER_PROFILE_IDS,
-  type PrinterProfile,
-} from '../../src/domain/printers.js';
+import type { PrinterProfile } from '../../src/domain/printers.js';
+import { PrinterPicker, rememberPrinter } from './PrinterPicker.js';
 import { getRouteApi, Link, useParams, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { fetchPreview, errorMessage } from './api.js';
@@ -63,7 +60,7 @@ export function PreviewScreen() {
     setPrintBusy(writing || reslicing || printing);
     return () => setPrintBusy(false);
   }, [writing, reslicing, printing, setPrintBusy]);
-  async function reslice(printerProfile: PrinterProfile) {
+  async function reslice(printerProfile: PrinterProfile, printerId?: string) {
     if (reslicing) return;
     const abort = new AbortController();
     resliceAbort.current = abort;
@@ -102,6 +99,7 @@ export function PreviewScreen() {
       if (job.state !== 'succeeded' || !job.resultFileId)
         throw new Error('スライスできませんでした。モデルの寸法とプロファイルを確認してください。');
       abort.signal.throwIfAborted();
+      if (printerId) rememberPrinter(job.resultFileId, printerId);
       await navigate({
         to: '/preview/$plateId',
         params: { plateId: job.resultFileId },
@@ -129,6 +127,17 @@ export function PreviewScreen() {
       setDownloadError(errorMessage(e));
     }
   }
+  const picker = {
+    profile: printerProfile,
+    choices: [
+      ...(data?.printerChoices ?? []).filter((entry) => entry.profile !== printerProfile),
+      ...(data?.printTargets ?? []).filter((entry) => entry.profile === printerProfile),
+    ],
+    disabled: !file || writing || printing,
+    reslicing,
+    error: sliceError,
+    onReslice: reslice,
+  };
   function renderStorage(printActions?: ReactNode, printStatus?: string) {
     return (
       <ExternalStoragePanel
@@ -217,41 +226,20 @@ export function PreviewScreen() {
             </dl>
           </details>
         )}
-        <div className="machine-card">
-          <label htmlFor="printer-profile">プリンター</label>
-          <select
-            id="printer-profile"
-            value={printerProfile}
-            disabled={!file || reslicing || writing || printing}
-            onChange={(event) => void reslice(event.target.value as PrinterProfile)}
-          >
-            {PRINTER_PROFILE_IDS.map((id) => {
-              const { name, size } = PRINTER_PROFILES[id];
-              return (
-                <option key={id} value={id}>
-                  {name.replace('Bambu Lab ', '')} · {size} mm
-                </option>
-              );
-            })}
-          </select>
-          {reslicing && <p role="status">スライス中…</p>}
-          {sliceError && (
-            <p className="error" role="alert">
-              {sliceError}
-            </p>
-          )}
-          <small>0.4 mm ノズル · Generic PLA</small>
-        </div>
         {data?.printerEnabled && !!data.printTargets?.length ? (
           <StudioPrintPanel
             key={data.previewId}
             data={data}
+            picker={picker}
             disabled={reslicing || writing}
             onBusy={setPrinting}
             renderStorage={renderStorage}
           />
         ) : (
-          renderStorage()
+          <>
+            <PrinterPicker {...picker} />
+            {renderStorage()}
+          </>
         )}
         {file && (
           <button className="secondary" onClick={() => void download()}>

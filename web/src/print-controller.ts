@@ -26,6 +26,10 @@ export class PrintController {
     private update: (state: PrintState) => void,
     private confirm: (settings: BrowserPrintSettings, message?: string) => boolean,
   ) {}
+  get unresolved() {
+    const { key, operation } = this.state;
+    return !!key && (!operation || ['pending', 'unknown'].includes(operation.state));
+  }
   restore(fileId: string) {
     this.state = { busy: false, operation: null, message: '', key: null };
     this.settings = { useAms: false };

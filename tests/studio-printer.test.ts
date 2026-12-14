@@ -211,6 +211,7 @@ it('exposes compatible destinations, reads the selected printer and persists a s
       {
         ...info,
         id: 'mini',
+        name: 'A1 mini',
         profile: 'a1-mini-0.4',
         printer: { ...c.adapter, readActivity: studio.readActivity },
       },
@@ -230,6 +231,11 @@ it('exposes compatible destinations, reads the selected printer and persists a s
       printerEnabled: true,
       printTargets: [info, { ...info, id: 'p2s-farm', name: 'Farm P2S' }],
     });
+    expect(metadata.printerChoices).toEqual([
+      { id: info.id, name: info.name, profile: info.profile },
+      { id: 'p2s-farm', name: 'Farm P2S', profile: info.profile },
+      { id: 'mini', name: 'A1 mini', profile: 'a1-mini-0.4' },
+    ]);
     expect(Object.keys(metadata.printTargets[0])).toEqual(Object.keys(info));
     expect(studio.readStatus).not.toHaveBeenCalled();
     expect((await app.request(start + '/printer?printerId=mini')).status).toBe(409);
@@ -274,6 +280,11 @@ it('exposes compatible destinations, reads the selected printer and persists a s
     expect(studio.upload).not.toHaveBeenCalled();
     expect(studio.startPrint).not.toHaveBeenCalled();
     const spec = await (await app.request('/openapi.json')).json();
+    expect(
+      Object.keys(
+        spec.components.schemas.BrowserPreviewData.properties.printerChoices.items.properties,
+      ),
+    ).toEqual(['id', 'name', 'profile']);
     expect(spec.paths['/preview/{uuid}/print/{operationId}'].get.operationId).toBe(
       'getBrowserPrintOperation',
     );

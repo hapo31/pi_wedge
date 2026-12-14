@@ -121,7 +121,7 @@ export function registerPreviewRoutes(
       security: [],
       summary: 'Load a LAN preview without token entry',
       description:
-        'Public on the trusted LAN. Returns ready slice metadata, chosen display name or original model filename, and printer availability for this UUID only. Reuses saved statistics when they describe the selected server-generated plate, including null statistics; otherwise inspects the selected G-code within the preview size limit. Initial UUID assignment may read the archive directory. Metadata success does not guarantee that the G-code body is available or within the preview limit; body requests still read and validate it. Does not expose the model body or API token. No physical printer action.',
+        'Public on the trusted LAN. Returns ready slice metadata, chosen display name or original model filename, and Studio printer choices (id, name and profile). Only matching print targets include supply options. Switching profiles requires a new slice. Reuses saved statistics when they describe the selected server-generated plate, including null statistics; otherwise inspects the selected G-code within the preview size limit. Initial UUID assignment may read the archive directory. Metadata success does not guarantee that the G-code body is available or within the preview limit; body requests still read and validate it. Does not expose the model body or API token. No physical printer action.',
       request: { params, query: PreviewSelectionQuery },
       responses: {
         200: {
@@ -141,6 +141,10 @@ export function registerPreviewRoutes(
                   }),
                   displayName: z.string(),
                   printerEnabled: z.boolean(),
+                  printerChoices: z
+                    .array(PrintTargetSchema.pick({ id: true, name: true, profile: true }))
+                    .max(8)
+                    .optional(),
                   printTargets: z.array(PrintTargetSchema).optional(),
                   printerProfile: PrinterProfileSchema,
                   plateId: Uuid,
@@ -160,8 +164,10 @@ export function registerPreviewRoutes(
         c.req.valid('param').uuid,
         c.req.valid('query').previewId,
       );
+      const studio =
+        services.config.PRINTER_ENABLED && services.config.PRINTER_BACKEND === 'studio';
       const targets =
-        services.config.PRINTER_ENABLED &&
+        studio &&
         details.file.format === 'gcode.3mf' &&
         services.files.ready(details.file.id).sourceModelId
           ? services.printer.destinations(details.printerProfile)
@@ -174,6 +180,7 @@ export function registerPreviewRoutes(
             (services.config.PRINTER_BACKEND === 'studio'
               ? targets.length > 0
               : details.printerProfile === 'a1-mini-0.4'),
+          ...(studio ? { printerChoices: services.printer.printerChoices() } : {}),
           ...(targets.length ? { printTargets: targets } : {}),
         },
         200,

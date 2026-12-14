@@ -64,6 +64,9 @@ export class PrinterService {
     private dataDir: string,
     private targets: ConfiguredPrintTarget[] = [],
   ) {}
+  printerChoices() {
+    return this.targets.map(({ id, name, profile }) => ({ id, name, profile }));
+  }
   destinations(profile: PrinterProfile): PrintTarget[] {
     return this.targets
       .filter((target) => target.profile === profile)

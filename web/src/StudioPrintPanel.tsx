@@ -7,6 +7,12 @@ import type { BrowserPrintSettings, Operation, PreviewData } from './api.js';
 import { AmsSettings, slotLabel } from './AmsSettings.js';
 import { PrintController } from './print-controller.js';
 import type { PrintState } from './print-controller.js';
+import {
+  PrinterPicker,
+  selectedPrinter,
+  rememberPrinter,
+  type PrinterPickerProps,
+} from './PrinterPicker.js';
 import { printerStatusOptions } from './query-options.js';
 
 const initial: PrintState = { busy: false, key: null, message: '', operation: null };
@@ -30,18 +36,20 @@ async function sendPrint(path: string, key: string, settings: BrowserPrintSettin
 
 export function StudioPrintPanel({
   data,
+  picker,
   disabled,
   onBusy,
   renderStorage,
 }: {
   data: PreviewData;
+  picker: PrinterPickerProps;
   disabled: boolean;
   onBusy: (busy: boolean) => void;
   renderStorage: (printActions: ReactNode, printStatus: string) => ReactNode;
 }) {
   const { plateId, previewId, plate, displayName } = data;
-  const targets = data.printTargets ?? [];
-  const [destination, setDestination] = useState(targets.length === 1 ? targets[0]!.id : '');
+  const targets = data.printTargets?.filter((entry) => entry.profile === data.printerProfile) ?? [];
+  const [destination, setDestination] = useState(() => selectedPrinter(data.file.id, targets));
   const [slot, setSlot] = useState<number | null>(null);
   const [state, setState] = useState<PrintState>(initial);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -61,15 +69,14 @@ export function StudioPrintPanel({
   );
   useEffect(() => {
     const saved = controller.restore(previewId);
-    if (saved.printerId) setDestination(saved.printerId);
+    if (controller.unresolved) setDestination(saved.printerId ?? '');
     setSlot(saved.useAms ? (saved.amsMapping?.[0] ?? null) : null);
   }, [controller, previewId]);
   useEffect(() => {
     onBusy(state.busy);
     return () => onBusy(false);
   }, [state.busy, onBusy]);
-  const unresolved =
-    !!state.key && (!state.operation || ['pending', 'unknown'].includes(state.operation.state));
+  const unresolved = controller.unresolved;
   const retry = unresolved && state.missing === true;
   const printer = useQuery({
     ...printerStatusOptions(plateId, previewId, destination),
@@ -87,6 +94,7 @@ export function StudioPrintPanel({
   const canSubmit = !disabled && !state.busy && !!target && (retry || (!!status && supplyReady));
 
   function openDialog() {
+    if (!target) return;
     if (!retry) setSlot(null);
     dialog.current?.showModal();
     setDialogOpen(true);
@@ -123,7 +131,7 @@ export function StudioPrintPanel({
         <button
           type="button"
           className="export-button"
-          disabled={disabled || state.busy}
+          disabled={disabled || state.busy || !target}
           onClick={openDialog}
         >
           {retry ? '同じ印刷要求を再送' : '印刷開始'}
@@ -134,6 +142,16 @@ export function StudioPrintPanel({
 
   return (
     <>
+      <PrinterPicker
+        {...picker}
+        disabled={picker.disabled || state.busy || unresolved || dialogOpen}
+        destination={target?.id}
+        onSelect={(id) => {
+          setDestination(id);
+          rememberPrinter(data.file.id, id);
+          setSlot(null);
+        }}
+      />
       {renderStorage(printActions, state.message)}
       <dialog
         ref={dialog}
@@ -146,25 +164,8 @@ export function StudioPrintPanel({
           {displayName} · プレート {plate}
         </p>
         <div className="machine-card">
-          <label htmlFor="studio-printer">印刷先</label>
-          <select
-            id="studio-printer"
-            value={target?.id ?? ''}
-            disabled={retry}
-            onChange={(event) => {
-              setDestination(event.target.value);
-              setSlot(null);
-            }}
-          >
-            <option value="" disabled>
-              プリンターを選択
-            </option>
-            {targets.map((printer) => (
-              <option value={printer.id} key={printer.id}>
-                {printer.name}
-              </option>
-            ))}
-          </select>
+          <span>印刷先</span>
+          <strong>{target?.name}</strong>
         </div>
         {retry ? (
           <p>{slot === null ? '外部スプール' : 'AMS ' + slotLabel(slot, lite)}</p>
