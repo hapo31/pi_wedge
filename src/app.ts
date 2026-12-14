@@ -233,6 +233,8 @@ export function createApp(services?: Services & { ready?: boolean }) {
     const response = (result: unknown) => c.json({ jsonrpc: '2.0' as const, id, result });
     const rpcError = (code: number, message: string) =>
       c.json({ jsonrpc: '2.0' as const, id, error: { code, message } });
+    const previewGuidance =
+      'After a slice succeeds, share a full URL for /preview/{resultFileId} with the user. Prefer the server’s LAN-reachable mDNS hostname (hostname.local). Use the server’s LAN IP if mDNS is unavailable. Never share a preview URL using localhost or a loopback address such as 127.0.0.1 or [::1], even if you connected to the API locally.';
     if (method === 'initialize') {
       const protocolVersion = params?.protocolVersion;
       if (typeof protocolVersion !== 'string') return rpcError(-32602, 'Invalid initialize params');
@@ -240,8 +242,7 @@ export function createApp(services?: Services & { ready?: boolean }) {
         protocolVersion: supported.includes(protocolVersion) ? protocolVersion : '2025-11-25',
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'pi_wedge', version: '0.1.0' },
-        instructions:
-          'pi_wedge slices STL/STEP models for a Bambu Lab A1 mini or P2S and lets the AI and user inspect the resulting 3D preview together in a browser. Read /openapi.json or /docs for the authenticated API. After a slice succeeds, give the user its /preview/{resultFileId} URL. This MCP server only explains the workflow; it does not slice, upload, or print models.',
+        instructions: `pi_wedge slices STL/STEP models for a Bambu Lab A1 mini or P2S and lets the AI and user inspect the resulting 3D preview together in a browser. Read /openapi.json or /docs for the authenticated API. ${previewGuidance} This MCP server only explains the workflow; it does not slice, upload, or print models.`,
       });
     }
     if (method === 'notifications/initialized' || method === 'notifications/cancelled')
@@ -265,7 +266,7 @@ export function createApp(services?: Services & { ready?: boolean }) {
         content: [
           {
             type: 'text',
-            text: 'pi_wedge is a LAN service for slicing STL/STEP models for a Bambu Lab A1 mini or P2S and reviewing the result in a browser. Read /docs or /openapi.json for the API. Use authenticated POST /api/files and POST /api/slices APIs, then poll GET /api/slices/{jobId} until succeeded. Share /preview/{resultFileId} with the user so you can review the 3D result together. Resolve these paths against the configured pi_wedge server URL. This tool only provides guidance; it does not access files, slice, or print. Printing requires a separate explicit action.',
+            text: `pi_wedge is a LAN service for slicing STL/STEP models for a Bambu Lab A1 mini or P2S and reviewing the result in a browser. Read /docs or /openapi.json for the API. Use authenticated POST /api/files and POST /api/slices APIs, then poll GET /api/slices/{jobId} until succeeded. Resolve API paths against the configured pi_wedge server URL. ${previewGuidance} This tool only provides guidance; it does not access files, slice, or print. Printing requires a separate explicit action.`,
           },
         ],
       });
