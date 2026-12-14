@@ -20,6 +20,7 @@ import {
   PrinterIndicatorsSchema,
   PrinterId,
   PrintTargetSchema,
+  PrinterProfileSchema,
   Uuid,
   HistoryResponseSchema,
   SliceNameSchema,
@@ -71,7 +72,7 @@ export function registerPreviewRoutes(
       security: [],
       summary: 'List Studio printer indicators on the trusted LAN',
       description:
-        'Read-only MQTT. Returns display names and activity in configuration order, cached for five seconds. Unreachable printers are offline. Empty when Studio printing is disabled. No AMS data or physical action.',
+        'Read-only Studio cloud status, without direct printer connections. Returns display names and activity in configuration order, cached for five seconds. Unreachable printers are offline. Empty when Studio printing is disabled. No AMS data or physical action.',
       request: { query: z.object({}).strict() },
       responses: {
         200: {
@@ -141,7 +142,7 @@ export function registerPreviewRoutes(
                   displayName: z.string(),
                   printerEnabled: z.boolean(),
                   printTargets: z.array(PrintTargetSchema).optional(),
-                  printerProfile: z.enum(['a1-mini-0.4', 'p2s-0.4']),
+                  printerProfile: PrinterProfileSchema,
                   plateId: Uuid,
                   previewId: Uuid,
                   plate: z.number().int(),
@@ -471,7 +472,7 @@ export function registerPreviewRoutes(
       security: [],
       summary: 'Read AMS state for a ready LAN preview',
       description:
-        'Trusted LAN, ready slice UUID required. In Studio mode, printerId selects a configured destination of the same sliced profile and requests a fresh snapshot. LAN mode may use a snapshot cached for five seconds. Returns bounded printer state and AMS trays. Read-only.',
+        'Trusted LAN, ready slice UUID required. In Studio mode, printerId selects a configured destination of the same sliced profile and requests a fresh cloud snapshot. LAN mode may use a snapshot cached for five seconds. Returns bounded printer state and AMS trays. Read-only.',
       request: {
         params,
         query: z.object({ previewId: Uuid.optional(), printerId: PrinterId.optional() }).strict(),

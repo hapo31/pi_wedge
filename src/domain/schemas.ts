@@ -1,4 +1,6 @@
 import { z } from '@hono/zod-openapi';
+import { PRINTER_PROFILE_IDS } from './printers.js';
+export const PrinterProfileSchema = z.enum(PRINTER_PROFILE_IDS);
 export const Uuid = z.string().uuid().openapi({ example: '0198cdf0-b8f1-4de0-8d67-2d9e95ed019c' });
 export const PlateNumber = z.number().int().min(1).max(100);
 export const PlateQuery = z
@@ -41,7 +43,7 @@ export const SliceNameSchema = z
   );
 export const SliceOptionsSchema = z
   .object({
-    printerProfile: z.enum(['a1-mini-0.4', 'p2s-0.4']).default('a1-mini-0.4'),
+    printerProfile: PrinterProfileSchema.default('a1-mini-0.4'),
     filamentProfile: z.literal('generic-pla').default('generic-pla'),
     layerHeight: z.number().min(0.08).max(0.28).default(0.2),
     infillDensity: z.number().min(0).max(100).default(15),
@@ -130,7 +132,7 @@ export const PrinterId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/);
 export const PrintTargetSchema = z.object({
   id: PrinterId,
   name: z.string().min(1).max(60),
-  profile: z.enum(['a1-mini-0.4', 'p2s-0.4']),
+  profile: PrinterProfileSchema,
   amsSlots: z.array(z.number().int().min(0).max(15)).max(16),
   externalSpool: z.boolean(),
 });

@@ -1,3 +1,4 @@
+import type { PrinterProfile } from '../../src/domain/printers.js';
 import type { PrintTarget } from '../../src/domain/schemas.js';
 
 export type Metadata = {
@@ -19,7 +20,7 @@ export type PreviewData = {
   displayName: string;
   printerEnabled: boolean;
   printTargets?: PrintTarget[];
-  printerProfile?: 'a1-mini-0.4' | 'p2s-0.4';
+  printerProfile?: PrinterProfile;
   plate: number;
   plateId: string;
   previewId: string;

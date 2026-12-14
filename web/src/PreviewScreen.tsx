@@ -1,7 +1,11 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 const Viewer = lazy(() => import('./Viewer.js').then((module) => ({ default: module.Viewer })));
-import type { PrinterProfile } from '../../src/domain/printers.js';
+import {
+  PRINTER_PROFILES,
+  PRINTER_PROFILE_IDS,
+  type PrinterProfile,
+} from '../../src/domain/printers.js';
 import { getRouteApi, Link, useParams, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { fetchPreview, errorMessage } from './api.js';
@@ -221,8 +225,14 @@ export function PreviewScreen() {
             disabled={!file || reslicing || writing || printing}
             onChange={(event) => void reslice(event.target.value as PrinterProfile)}
           >
-            <option value="a1-mini-0.4">A1 mini · 180 mm</option>
-            <option value="p2s-0.4">P2S · 256 mm</option>
+            {PRINTER_PROFILE_IDS.map((id) => {
+              const { name, size } = PRINTER_PROFILES[id];
+              return (
+                <option key={id} value={id}>
+                  {name.replace('Bambu Lab ', '')} · {size} mm
+                </option>
+              );
+            })}
           </select>
           {reslicing && <p role="status">スライス中…</p>}
           {sliceError && (

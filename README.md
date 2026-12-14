@@ -66,7 +66,7 @@ LANバックエンドの停止APIは`POST /api/printer/stop`（Bearer・Idempote
 
 造形完了・品質、停止REST API経由の実機キャンセル、AMS供給・複数プレートの実印刷、Pi 5の最大入力性能、実スマートフォンでの受入れは未検証。[検証記録・残る受入れ確認 #10](https://github.com/hapo31/pi_wedge/issues/10)で管理する。
 
-Studioバックエンドは実験的なオプション。公式Studio 2.9.2、Network Plug-in、専用X11セッションと印刷画面の登録が必要。対応するA1 mini / P2Sの印刷先を設定できる。[Studioの設定と検証手順](docs/printer.md#bambu-studioバックエンド)を参照。
+Studioバックエンドは実験的なオプション。公式Studio 2.9.2、Network Plug-in、専用X11セッションと印刷画面の登録が必要。公式 Network Plug-in を使うクラウド状態サービスを用意し、A1 mini / P2S を合計8台まで登録できる。状態・AMS・受付照合にもクラウドを使用し、本体との LAN 通信は行わない。同じ機種が複数ある場合は印刷の確認画面で印刷先を選ぶ。[Studioの設定と検証手順](docs/printer.md#bambu-studioバックエンド)を参照。
 
 Bambu Connectを使う場合は、通常モードのままWindows/Macへ成果物をダウンロードして手動で開く。[手順と制約](docs/printer.md#handyとの併用とbambu-connect)、[調査・未確認事項 #1](https://github.com/hapo31/pi_wedge/issues/1)を参照。
 

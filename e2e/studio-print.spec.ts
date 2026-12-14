@@ -139,3 +139,78 @@ test('confirms the Studio destination and AMS tray, then looks up an uncertain o
   expect(requests).toBe(1);
   expect(lookups).toBe(1);
 });
+
+test('A1 mini uses only its registered AMS Lite slots and submits the selected tray', async ({
+  page,
+}) => {
+  const id = '0198cdf0-b8f1-4de0-8d67-2d9e95ed01aa';
+  const requests: unknown[] = [];
+  await page.route('**/preview/' + id + '/*', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const action = url.pathname.split('/').at(-1);
+    if (action === id) return route.continue();
+    if (action === 'data')
+      return route.fulfill({
+        json: {
+          file: { id, state: 'ready', format: 'gcode.3mf' },
+          plate: 1,
+          plateId: id,
+          previewId: id,
+          plates: [{ id, plate: 1 }],
+          displayName: 'mini',
+          printerEnabled: true,
+          printerProfile: 'a1-mini-0.4',
+          printTargets: [
+            {
+              id: 'mini',
+              name: 'A1 mini',
+              profile: 'a1-mini-0.4',
+              amsSlots: [0, 1],
+              externalSpool: false,
+            },
+          ],
+        },
+      });
+    if (action === 'gcode') return route.fulfill({ body: GCODE });
+    if (action === 'external-storage') return route.fulfill({ json: { devices: [] } });
+    if (action === 'printer') {
+      expect(url.searchParams.get('printerId')).toBe('mini');
+      return route.fulfill({
+        json: {
+          observedAt: new Date().toISOString(),
+          gcodeState: 'IDLE',
+          amsConnected: true,
+          currentSlot: null,
+          externalSpoolActive: false,
+          slots: [0, 1, 2, 3].map((slot) => ({
+            slot,
+            present: slot !== 3,
+            material: 'PLA',
+            color: '#000000',
+          })),
+        },
+      });
+    }
+    if (action === 'print') {
+      requests.push(request.postDataJSON());
+      return route.fulfill({
+        json: { id: request.headers()['idempotency-key'], state: 'accepted', error: null },
+      });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/preview/' + id + '/' + id);
+  await page.getByRole('button', { name: '印刷開始' }).click();
+  const dialog = page.getByRole('dialog', { name: '印刷の確認' });
+  await expect(dialog.getByLabel('印刷先')).toHaveValue('mini');
+  await expect(dialog.getByText(/AMS Lite 接続済み/)).toBeVisible();
+  const confirm = dialog.getByRole('button', { name: '印刷', exact: true });
+  await expect(confirm).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'AMS スロット 3' })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'AMS スロット 2' }).click();
+  expect(requests).toEqual([]);
+  await confirm.click();
+  await expect(page.getByText('プリンターが印刷要求を受け付けました。')).toBeVisible();
+  expect(requests).toEqual([{ printerId: 'mini', useAms: true, amsMapping: [1] }]);
+});

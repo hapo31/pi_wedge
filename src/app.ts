@@ -1,3 +1,4 @@
+import { PRINTER_PROFILE_IDS } from './domain/printers.js';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { bodyLimit } from 'hono/body-limit';
@@ -374,7 +375,7 @@ export function createApp(services?: Services & { ready?: boolean }) {
       (c) =>
         c.json(
           {
-            printers: ['a1-mini-0.4', 'p2s-0.4'],
+            printers: PRINTER_PROFILE_IDS,
             filaments: ['generic-pla'],
             defaults: SliceOptionsSchema.parse({}),
           },
@@ -528,7 +529,7 @@ export function createApp(services?: Services & { ready?: boolean }) {
         security: secured,
         summary: 'Read current printer and AMS state',
         description:
-          'Read-only LAN MQTT snapshot, cached for up to five seconds. Studio mode requires the configured printerId. Returns material, display color and occupancy for standard AMS slots.',
+          'Read-only snapshot, cached for up to five seconds. Studio mode requires printerId and uses cloud status only. LAN mode uses direct MQTT. Returns material, display color and occupancy for standard AMS slots.',
         request: { query: z.object({ printerId: PrinterId.optional() }).strict() },
         responses: { 200: json(PrinterStatusSchema, 'Printer and AMS snapshot'), ...errors },
       }),

@@ -40,21 +40,14 @@ it('validates AMS layout shifts and requires distinct slots on the same dialog',
       STUDIO_XAUTHORITY: '/test',
       STUDIO_PRINTERS_FILE: join(c.dir, 'printers.json'),
     };
-    await writeFile(
-      config.STUDIO_PRINTERS_FILE,
-      JSON.stringify([
-        {
-          id: 'p2s',
-          name: 'P2S',
-          profile: 'p2s-0.4',
-          host: 'localhost',
-          serial: 'test',
-          accessCode: 'test',
-          caFile: 'test',
-          planFile: 'plan.json',
-        },
-      ]),
-    );
+    const p2s = {
+      id: 'p2s',
+      name: 'P2S',
+      profile: 'p2s-0.4',
+      serial: 'test',
+      planFile: 'plan.json',
+    };
+    await writeFile(config.STUDIO_PRINTERS_FILE, JSON.stringify([p2s]));
     const anchor = (x: number, y: number, char: string) => ({
       rect: [x, y, 10, 10],
       sha256: char.repeat(64),
@@ -92,6 +85,35 @@ it('validates AMS layout shifts and requires distinct slots on the same dialog',
       bad.amsDialog.offsets = offsets;
       await expect(load(bad)).rejects.toThrow('Invalid Studio');
     }
+    await load(workflow('d'));
+    const mini = {
+      id: 'mini',
+      name: 'A1 mini',
+      profile: 'a1-mini-0.4',
+      serial: 'mini',
+      planFile: 'mini.json',
+    };
+    const register = async (entry: typeof mini) => {
+      await writeFile(config.STUDIO_PRINTERS_FILE, JSON.stringify([p2s, entry]));
+      return studioPrinters(config);
+    };
+    const tray = workflow('b');
+    tray.submit.anchors[0] = anchor(20, 0, 'e');
+    await writeFile(join(c.dir, mini.planFile), JSON.stringify({ 1: tray }));
+    await expect(register(mini)).resolves.toMatchObject([
+      { id: 'p2s', amsSlots: [0, 3] },
+      { id: 'mini', amsSlots: [1] },
+    ]);
+    for (const entry of [
+      { ...mini, serial: p2s.serial },
+      { ...mini, name: p2s.name },
+      { ...mini, planFile: p2s.planFile },
+      { ...mini, host: 'localhost' },
+    ]) {
+      await expect(register(entry)).rejects.toThrow('Invalid Studio');
+    }
+    await writeFile(join(c.dir, mini.planFile), JSON.stringify({ 4: tray }));
+    await expect(register(mini)).rejects.toThrow('Invalid Studio');
   } finally {
     await c.close();
   }

@@ -7,7 +7,8 @@ import { PrintTargetSchema } from '../domain/schemas.js';
 import type { StudioPrinter } from '../domain/contracts.js';
 import { AppError } from '../domain/errors.js';
 import type { ConfiguredPrintTarget } from '../services/printer.js';
-import { BambuLanPrinter } from './printer.js';
+import { StudioCloudReports } from './studio-cloud.js';
+import { PRINTER_PROFILES } from '../domain/printers.js';
 import { parsePrinterStatus } from './printer-status.js';
 import { CommandError, ProcessRunner } from './command.js';
 import type { CommandRunner } from './command.js';
@@ -149,10 +150,7 @@ const planSchema = z.record(supply, workflow).refine((v) => {
 type StudioPlan = z.infer<typeof planSchema>;
 const targetSchema = PrintTargetSchema.pick({ id: true, name: true, profile: true })
   .extend({
-    host: z.string().regex(/^[a-zA-Z0-9.-]+$/),
-    serial: z.string().regex(/^[a-zA-Z0-9]+$/),
-    accessCode: z.string().min(1).max(256),
-    caFile: z.string().min(1),
+    serial: z.string().regex(/^[a-zA-Z0-9]{1,64}$/),
     planFile: z.string().min(1),
   })
   .strict();
@@ -163,7 +161,8 @@ const configSchema = z
   .refine(
     (targets) =>
       new Set(targets.map((t) => t.id)).size === targets.length &&
-      new Set(targets.map((t) => t.serial)).size === targets.length,
+      new Set(targets.map((t) => t.serial)).size === targets.length &&
+      new Set(targets.map((t) => t.name.trim().toLowerCase())).size === targets.length,
   );
 
 async function jsonFile(path: string) {
@@ -197,7 +196,7 @@ export class BambuStudioPrinter implements StudioPrinter {
   private readonly convertScript = resolve('scripts/append-plate.py');
   private readonly driver = resolve('scripts/studio-print.py');
   constructor(
-    private readonly reports: Pick<BambuLanPrinter, 'readReport'>,
+    private readonly reports: Pick<StudioCloudReports, 'readReport'>,
     private readonly runner: CommandRunner,
     private readonly plan: StudioPlan,
     private readonly settings: Pick<
@@ -355,13 +354,27 @@ export async function studioPrinters(config: Config): Promise<ConfiguredPrintTar
   try {
     const configPath = resolve(config.STUDIO_PRINTERS_FILE);
     const targets = configSchema.parse(await jsonFile(configPath));
-    if (!isAbsolute(config.STUDIO_XAUTHORITY)) throw new Error('Xauthority must be absolute');
+    if (!isAbsolute(config.STUDIO_XAUTHORITY) || !isAbsolute(config.STUDIO_CLOUD_SOCKET))
+      throw new Error('Studio socket and Xauthority must be absolute');
     const runner = new ProcessRunner(config.STUDIO_TIMEOUT_MS);
+    const registeredDialogs = new Set<string>();
     return await Promise.all(
-      targets.map(async ({ id, name, profile, host, serial, accessCode, caFile, planFile }) => {
+      targets.map(async ({ id, name, profile, serial, planFile }) => {
         const base = dirname(configPath);
         const plan = planSchema.parse(await jsonFile(resolve(base, planFile)));
-        const units = profile === 'a1-mini-0.4' ? 1 : 4;
+        // A copied workflow must not authorize a different physical printer.
+        const dialogs = new Set(
+          Object.values(plan).map(({ amsDialog, submit }) =>
+            amsDialog
+              ? submit.anchors[amsDialog.printerAnchor]!.sha256
+              : JSON.stringify(submit.anchors),
+          ),
+        );
+        for (const dialog of dialogs) {
+          if (registeredDialogs.has(dialog)) throw new Error('Duplicate Studio print dialog');
+          registeredDialogs.add(dialog);
+        }
+        const units = PRINTER_PROFILES[profile].amsUnits;
         const amsSlots = Object.keys(plan)
           .filter((s) => s !== 'external')
           .map(Number);
@@ -373,14 +386,7 @@ export async function studioPrinters(config: Config): Promise<ConfiguredPrintTar
           amsSlots,
           externalSpool: !!plan.external,
           printer: new BambuStudioPrinter(
-            new BambuLanPrinter({
-              ...config,
-              PRINTER_HOST: host,
-              PRINTER_SERIAL: serial,
-              PRINTER_ACCESS_CODE: accessCode,
-              PRINTER_CA_FILE: resolve(base, caFile),
-              PRINTER_INSECURE_TLS: false,
-            }),
+            new StudioCloudReports(config.STUDIO_CLOUD_SOCKET, serial, config.PRINTER_TIMEOUT_MS),
             runner,
             plan,
             config,

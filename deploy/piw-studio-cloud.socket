@@ -1,0 +1,11 @@
+[Unit]
+Description=Private socket for pi_wedge Studio status
+
+[Socket]
+ListenStream=/run/piw-studio-cloud.sock
+SocketUser=pi-wedge
+SocketMode=0600
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

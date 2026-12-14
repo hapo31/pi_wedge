@@ -1,0 +1,19 @@
+[Unit]
+Description=pi_wedge Studio cloud status
+Requires=piw-studio-cloud.socket
+After=network-online.target piw-studio-cloud.socket
+Wants=network-online.target
+
+[Service]
+User=pi-wedge
+Group=pi-wedge
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+Restart=on-failure
+RestartSec=15
+StandardOutput=null
+StandardError=null
+ExecStart=/opt/pi_wedge/studio-cloud /var/lib/pi_wedge/studio/config/BambuStudio /opt/BambuStudio/resources/cert /var/lib/pi_wedge/studio /var/lib/pi_wedge/studio/printers.json Asia-Pacific
+# Add the same cloud and DNS allow list as the dedicated Studio session.
+IPAddressDeny=any

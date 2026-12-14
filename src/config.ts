@@ -36,6 +36,7 @@ const envSchema = z.object({
   FREECAD_MODULE_PATH: z.string().default('/usr/lib/freecad-python3/lib'),
   PRINTER_ENABLED: bool,
   PRINTER_BACKEND: z.enum(['lan', 'studio']).default('lan'),
+  STUDIO_CLOUD_SOCKET: z.string().default('/run/piw-studio-cloud.sock'),
   STUDIO_PRINTERS_FILE: z.string().default(''),
   STUDIO_DISPLAY: z
     .string()

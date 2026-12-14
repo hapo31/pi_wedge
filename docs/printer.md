@@ -7,8 +7,8 @@
 ### サーバーの準備
 
 1. x86_64 Linux 上で公式 Studio、公式 Network Plug-in、X11 ウィンドウマネージャー、`xdotool`、`xprop`、`xwininfo`、`xwd`、`python3` を用意する。pi_wedge と Studio は同じホストとし、サービスに専用 X11 ディスプレイへのアクセスを付与する。例えば Xvfb の 1440×960×24 と Openbox を使う。ディスプレイは `-nolisten tcp` と Xauthority で保護し、操作用デスクトップとは分ける。言語は英語、倍率・テーマ・ウィンドウ寸法は固定し、自動更新や通知が出た場合は画面状態を確認する。
-2. Studio でサインインし、対象機器の登録名が一意であることを確認する。通常モードでは Studio プロセスからプリンターへの LAN 通信と LAN ディスカバリーを遮断し、クラウド接続を使う。Studio 2.9.2 にはクラウド送信失敗後に条件付きで直接 LAN 開始へ切り替える処理がある。pi_wedge プロセスからは、状態表示・AMS・実行中ジョブの照合用にプリンターの TLS MQTT 8883 を読めるようにする。[Studioの対象版の送信処理](https://github.com/bambulab/BambuStudio/blob/v02.09.02.62/src/slic3r/GUI/Jobs/PrintJob.cpp#L768)
-3. サーバー専用ユーザーから読み取れる権限（例 `0600`）で下記のプリンター一覧を保存する。パスは一覧ファイルを基準に解決する。 `caFile` には公式のプリンター CA を指定し、機器シリアルと証明書を照合する。`id` と `name` には機器シリアル・IP・アクセスコードを含めない。 `id`・`name`・`profile`・登録済み供給元は対象プレビューに表示される。全機器の `name` と稼働状態は履歴とプレビューのヘッダーからもLAN内に公開される。
+2. Studio でサインインし、対象機器の登録名が一意であることを確認する。通常モードでは Studio プロセスからプリンターへの LAN 通信と LAN ディスカバリーを遮断し、クラウド接続を使う。Studio 2.9.2 にはクラウド送信失敗後に条件付きで直接 LAN 開始へ切り替える処理がある。専用クラウド状態サービスにも同じ通信制限を適用する。印刷先の本体で LAN Only / Developer Mode を有効にする必要はない。[Studioの対象版の送信処理](https://github.com/bambulab/BambuStudio/blob/v02.09.02.62/src/slic3r/GUI/Jobs/PrintJob.cpp#L768)
+3. サーバー専用ユーザーから読み取れる権限（例 `0600`）で下記のプリンター一覧を保存する。パスは一覧ファイルを基準に解決する。 `serial` は Studio アカウントに登録した本体のシリアルを指定する。旧 Studio 一覧からは `host`、`accessCode`、`caFile` を削除する。`id` と `name` には機器シリアル・IP・アクセスコードを含めない。 `id`・`name`・`profile`・登録済み供給元は対象プレビューに表示される。全機器の `name` と稼働状態は履歴とプレビューのヘッダーからもLAN内に公開される。
 4. 下記の手順でプリンターと供給元ごとの画面を登録する。 `PRINTER_ENABLED=true`、`PRINTER_BACKEND=studio`、`STUDIO_PRINTERS_FILE`、`STUDIO_DISPLAY`、`STUDIO_XAUTHORITY` を設定して pi_wedge を起動する。 `STUDIO_XAUTHORITY` は絶対パス。systemd 等の既存サービスから使う場合は、指定ディスプレイのソケットと Xauthority へアクセスできる構成で起動する。
 
 Studio サービスの通信を IP 許可リストで制限する場合、ログインと機器同期に使う接続先に加えて、クラウド印刷のストレージ宛先も許可する。Bambu が AWS S3 の `us-west-2` を使う構成では、[AWS 公式の IP 範囲 JSON](https://ip-ranges.amazonaws.com/ip-ranges.json) の `prefixes` と `ipv6_prefixes` から `service=S3` かつ `region=us-west-2` の CIDR を取得する。ストレージの DNS が返すアドレスと突き合わせ、プリンターへの直接 LAN 通信の遮断を保つ。制限下のストレージ宛て HTTPS HEAD で TLS 検証と HTTP 応答を確認する。認証なしの HTTP 403 は疎通の確認に使える。結果は実際のファイル転送・印刷受付と区別する。 [調査記録 #1](https://github.com/hapo31/pi_wedge/issues/1#issuecomment-7543574669)
@@ -19,14 +19,40 @@ Studio サービスの通信を IP 許可リストで制限する場合、ログ
     "id": "workshop-p2s",
     "name": "工房 P2S",
     "profile": "p2s-0.4",
-    "host": "printer.example.internal",
     "serial": "PRINTERSERIAL",
-    "accessCode": "REPLACE_LOCALLY",
-    "caFile": "printer.cer",
     "planFile": "workshop-p2s-controls.json"
+  },
+  {
+    "id": "workshop-mini",
+    "name": "工房 A1 mini",
+    "profile": "a1-mini-0.4",
+    "serial": "MINISERIAL",
+    "planFile": "workshop-mini-controls.json"
   }
 ]
 ```
+
+### クラウド状態サービスの導入
+
+Studio バックエンドは、状態・AMS・受付照合に公式 Network Plug-in のクラウド通知を使う。Linux 用の補助プロセスは Studio 2.9.2 の [NetworkAgent の関数型](https://github.com/bambulab/BambuStudio/blob/v02.09.02.62/src/slic3r/Utils/NetworkAgent.hpp) と [クラウド用の状態要求](https://github.com/bambulab/BambuStudio/blob/v02.09.02.62/src/slic3r/GUI/DeviceManager.cpp#L1382-L1406) に依存する。Studio 本体と同じ専用アカウント設定をプラグインから開く。プラグインは各ホストの公式 Studio から導入する。互換性は Studio / プラグインの更新ごとに確認する。
+
+1. Studio ホストで C++17、nlohmann-json3-dev、systemd を用意する。以下は配置例。
+
+   ```bash
+   g++ -std=c++17 -O2 -Wall -Wextra scripts/studio-cloud.cpp -pthread -ldl -o /tmp/studio-cloud
+   sudo install -m 755 /tmp/studio-cloud /opt/pi_wedge/studio-cloud
+   sudo install -m 644 deploy/piw-studio-cloud.{service,socket} /etc/systemd/system/
+   ```
+
+2. ユニット例の User / Group / SocketUser は Studio と pi_wedge の専用ユーザーに合わせる。ExecStart の引数は順に Studio 設定ディレクトリ（plugins がある場所）、公式 resources/cert、専用ログ用ディレクトリ、pi_wedge と共通のプリンター一覧、Studio のリージョン設定。必要なら公式ランタイムのライブラリパスを LD_LIBRARY_PATH に指定する。サービス例は既定で全 IP 通信を遮断する。Studio のクラウド接続用の許可リストと DNS を IPAddressAllow に指定し、本体や LAN ディスカバリーへの通信が遮断されることを両サービスで確認する。
+3. `sudo systemctl daemon-reload` と `sudo systemctl enable --now piw-studio-cloud.socket` を実行する。ソケットは既定で `/run/piw-studio-cloud.sock`、0600。変更時は pi_wedge の `STUDIO_CLOUD_SOCKET` と一致させる。初回読取でサービスが起動する。ログイン失効時は専用 Studio でログインし直し、状態サービスを再起動する。
+4. pi_wedge の起動後に `GET /printers/status` と同じ機種のプレビューの印刷確認で、機器名・状態・トレイが Studio と一致するか確認する。状態サービス停止・クラウド切断・シリアル不一致時は本体への直接通信に切り替えない。送信前なら印刷を中止し、送信後に受付を確認できない場合は結果不明とする。
+
+### プリンターを増設する
+
+Studio と同じアカウントに機器を登録する。印刷先は最大8台。上記の配列に一意な id・表示名・シリアルと、その機器の profile・planFile を追加する。id は既存の操作に使われるため別の機器へ再割り当てしない。機器ごとに異なる Studio の名前が読める照合矩形を登録する。ほかの機器の画面設定をコピーして共用しない。同じ機種が複数ある場合は Studio での印刷先選択も steps に含め、初期選択が別の機器の場合を含めて下記の prepare / cancel を確認する。設定を検証後、状態サービスと pi_wedge を再起動する。追加した機器と同じプロファイルのプレビューにだけ印刷先が増える。
+
+対応機種の増設は設定だけで行える。新機種では `src/domain/printers.ts` の機種・造形寸法・AMS 構成に加え、対応する Orca のプロファイル準備、3MF の互換性、画面と実機の検証が必要。
 
 ### Studio画面の登録と読み込み確認
 

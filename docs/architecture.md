@@ -21,7 +21,7 @@ flowchart LR
   Q --> F
   P --> F
   P --> B[LAN printer / FTPS + MQTT TLS]
-  P --> BS[Bambu Studio / X11 + MQTT TLS status]
+  P --> BS[Bambu Studio / X11 + cloud status via Unix socket]
   B --> R[A1 mini]
 ```
 

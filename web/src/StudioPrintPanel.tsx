@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { PRINTER_PROFILES } from '../../src/domain/printers.js';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, errorMessage, fetchPreview } from './api.js';
 import type { BrowserPrintSettings, Operation, PreviewData } from './api.js';
@@ -46,7 +47,7 @@ export function StudioPrintPanel({
   const [dialogOpen, setDialogOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const target = targets.find((printer) => printer.id === destination);
-  const lite = target?.profile === 'a1-mini-0.4';
+  const lite = target ? PRINTER_PROFILES[target.profile].amsLite : false;
   const search = '?previewId=' + encodeURIComponent(previewId);
   const printPath = '/preview/' + plateId + '/print';
   const controller = useMemo(
