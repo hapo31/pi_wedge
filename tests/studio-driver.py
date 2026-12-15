@@ -98,6 +98,53 @@ class DriverTests(unittest.TestCase):
         ambiguous = dict(PLAN, **{'0': PLAN['3']})
         self.assertRaises(driver.ScreenMismatch, driver.identify_ams, image(3), ambiguous)
 
+    def hover_image(self):
+        hovered = image(3)
+        anchor = PLAN['3']['submit']['anchors'][-1]
+        x, y, _, _ = anchor['rect']
+        hovered[4][y * hovered[2] + x * 4] ^= 1
+        for name, value in [('SEND_NORMAL', anchor['sha256']),
+                            ('SEND_HOVER', driver.hash_region(hovered, anchor['rect']))]:
+            patcher = patch.object(driver, name, value)
+            self.addCleanup(patcher.stop)
+            patcher.start()
+        return hovered
+
+    def test_hover_recovery_only_moves_pointer_and_requires_original_layout(self):
+        hovered = self.hover_image()
+        with patch.object(driver.time, 'sleep'):
+            for after in [hovered, image(2), image(3, 6, 12), image(3)]:
+                self.xdo.reset_mock()
+                self.capture.side_effect = [hovered, after]
+                if after == image(3):
+                    self.assertEqual(driver.dialog_state('2', TITLE, SESSION, PLAN,
+                                                         recover_hover=True), ('3', 0, 0))
+                else:
+                    self.assertRaises(driver.ScreenMismatch, driver.dialog_state,
+                                      '2', TITLE, SESSION, PLAN, recover_hover=True)
+                self.assertEqual([c for c in self.xdo.call_args_list if c.args[0] != 'getwindowname'],
+                                 [call('mousemove', '--window', '2', 130, 90),
+                                  call('mousemove', '--window', '1', 100, 30)])
+        self.click.assert_not_called()
+
+    def test_hover_never_authorizes_send_or_movement_on_other_changes(self):
+        hovered = self.hover_image()
+        self.capture.return_value = hovered
+        self.assertRaises(driver.ScreenMismatch, driver.verify_target, '2', TITLE, SESSION, PLAN, '3')
+        driver.popup_candidates.return_value = ['9']
+        self.assertRaises(driver.ScreenMismatch, driver.dialog_state,
+                          '2', TITLE, SESSION, PLAN, recover_hover=True)
+        driver.popup_candidates.return_value = []
+        self.active.return_value = ('9', TITLE, '11')
+        self.assertRaises(driver.ScreenMismatch, driver.dialog_state,
+                          '2', TITLE, SESSION, PLAN, recover_hover=True)
+        self.active.return_value = ('2', TITLE, '11')
+        hovered[4][70 * hovered[2] + 30 * 4] ^= 1
+        self.assertRaises(driver.ScreenMismatch, driver.dialog_state,
+                          '2', TITLE, SESSION, PLAN, recover_hover=True)
+        self.assertTrue(all(c.args[0] == 'getwindowname' for c in self.xdo.call_args_list))
+        self.click.assert_not_called()
+
     def test_position_is_rechecked_after_selection(self):
         self.capture.side_effect = [image(2, 6, 12), image(3)]
         driver.prepare_ams(SESSION.copy(), PLAN, '3')

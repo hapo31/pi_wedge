@@ -151,7 +151,12 @@ def stage(name):
         raise PreparationFailed(name) from error
 
 
-def identify_ams(image, plan):
+# Exact X11 Send button calibration. Hover is only a cue to move the pointer.
+SEND_NORMAL = 'b80d5effc95ac242f5459f2565f248bf765e6a9e15c91816b8d8e284a864ac26'
+SEND_HOVER = '14bd9211432fa4ad40b9962fc1cc044baaeafc78aa798ed5b6187dae1ff08050'
+
+
+def identify_ams(image, plan, *, hover=False):
     """Match a single complete registered dialog, never independent fuzzy regions."""
     matches = []
     for supply, workflow in plan.items():
@@ -161,12 +166,20 @@ def identify_ams(image, plan):
             continue
         for dy, slot_dy in [[0, 0], *layout['offsets']]:
             shifts = {layout['printerAnchor']: dy, layout['slotAnchor']: slot_dy}
+            sx, sy = submit['point']
+            found_send = False
             for index, anchor in enumerate(submit['anchors']):
                 x, y, w, h = anchor['rect']
-                if hash_region(image, [x, y + shifts.get(index, 0), w, h]) != anchor['sha256']:
+                expected = anchor['sha256']
+                if (hover and index not in shifts and x <= sx < x + w and y <= sy < y + h
+                        and expected == SEND_NORMAL):
+                    expected = SEND_HOVER
+                    found_send = True
+                if hash_region(image, [x, y + shifts.get(index, 0), w, h]) != expected:
                     break
             else:
-                matches.append((supply, dy, slot_dy))
+                if not hover or found_send:
+                    matches.append((supply, dy, slot_dy))
     require(len(matches) == 1)
     return matches[0]
 
@@ -176,10 +189,34 @@ def verify_job(project, pid, job):
     require(matches_job(xdo('getwindowname', project).decode(), job))
 
 
-def dialog_state(window, title, session, plan):
+def dialog_state(window, title, session, plan, *, recover_hover=False):
     require(window == session['dialog'] and title == 'Send print job')
     verify_job(session['project'], session['pid'], session['job'])
-    return identify_ams(screenshot(window), plan)
+    image = screenshot(window)
+    try:
+        return identify_ams(image, plan)
+    except ScreenMismatch:
+        if not recover_hover:
+            raise
+    state = identify_ams(image, plan, hover=True)
+    workflow = plan[state[0]]
+    pid = session['pid']
+
+    def guard():
+        require(not list(popup_candidates(pid, workflow['steps'][2]['title'])))
+        verify_job(session['project'], pid, session['job'])
+        require(active() == (window, title, pid))
+
+    # Studio can retain hover after reopening. Enter and leave without clicking.
+    # Return to the registered Print plate location that opened this dialog.
+    for target, point in [(window, workflow['submit']['point']),
+                          (session['project'], workflow['steps'][0]['point'])]:
+        guard()
+        xdo('mousemove', '--window', target, *point)
+        time.sleep(0.1)
+    guard()
+    require(identify_ams(screenshot(window), plan) == state)
+    return state
 
 
 def verify_target(window, title, session, plan, supply):
@@ -199,7 +236,7 @@ def dismiss(session, plan, supply):
     require(pid == session['pid'])
     if plan[supply].get('amsDialog'):
         require(not list(popup_candidates(pid, plan[supply]['steps'][2]['title'])))
-        dialog_state(window, title, session, plan)
+        dialog_state(window, title, session, plan, recover_hover=True)
     else:
         verify_target(window, title, session, plan, supply)
     require(active() == (window, title, pid))
@@ -231,7 +268,7 @@ def prepare_ams(session, plan, supply):
         try:
             with stage('ams'):
                 _, _, shift = wait_for(
-                    lambda wid, name: dialog_state(wid, name, session, plan), pid
+                    lambda wid, name: dialog_state(wid, name, session, plan, recover_hover=True), pid
                 )
                 x, y = select['point']
                 y += shift
