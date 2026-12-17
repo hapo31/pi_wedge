@@ -1,81 +1,120 @@
 # pi_wedge
 
-Raspberry Pi 5 8GBでSTL/STEPを非同期スライスし、SeaweedFSへ保存した成果物をUUIDで取得、ブラウザで3Dプレビューし、USBストレージへ書き込むTypeScriptサーバー。AIエージェント向けOpenAPI 3.1付き。運用はLAN内で完結。
+STL / STEP を Bambu Lab A1 mini・P2S 向けにスライスし、スマホや PC のブラウザで造形経路を確認できる Linux サーバーです。AI エージェントや Swagger UI からモデルを送ると、完了後に結果の UUID でプレビューを開けます。
 
-必要: Raspberry Pi OS 64bit、Node.js 24.x、npm、Docker/Compose。実スライスはOrcaSlicer ARM64、STEPはFreeCAD Python、必要時Xvfb。スライス対象はA1 mini（180mm）/ P2S（256mm、255mmモデル対応）、0.4mmノズル/PLA。LAN印刷はA1 mini向け。
+両機種で `.gcode.3mf` のダウンロードと、サーバーに接続した USB ストレージへの書き込みができます。印刷は既定で無効です。スライスやプレビューの表示だけで印刷が始まることはありません。
 
-## インストール・開発
+| 機種    | `options.printerProfile` | 造形範囲           | Studio 経由の印刷 | LAN 直接印刷 |
+| ------- | ------------------------ | ------------------ | ----------------- | ------------ |
+| A1 mini | `a1-mini-0.4`（既定）    | 180 × 180 × 180 mm | 対応              | 対応         |
+| P2S     | `p2s-0.4`                | 256 × 256 × 256 mm | 対応              | 非対応       |
+
+どちらも 0.4 mm ノズル、Generic PLA、Textured PEI プレート用のプロファイルを使用します。
+
+## サーバー構成
+
+現行の運用例は **Ubuntu 26.04 LTS（x86_64）** です。Raspberry Pi は必須ではありません。
+
+- **アプリ** はホスト上の Node.js 24.x で動作します。1 プロセスで REST API、Swagger UI、React の履歴・プレビュー画面、スライスキューを提供します。同時スライスは 1 件、待機は既定で最大 20 件です。
+- **保存先** はデータの種類で分かれます。メタデータ・ジョブ・印刷操作は SQLite に、モデルと成果物は SeaweedFS（S3 互換）に保存します。[Compose](compose.yaml) で起動するのは SeaweedFS だけです。
+- **スライス** には OrcaSlicer 2.4.2、STEP のメッシュ変換には FreeCAD を使います。現行環境では ARM64 用のツールイメージを QEMU 経由で実行します。ツールの実行中はコンテナのネットワークを無効にします。
+- **印刷** には現行環境で Bambu Studio を使い、印刷データの送信と機器の状態取得を Bambu Cloud 経由で行います。Studio を使わない構成では、導入後のスライス・保存・プレビュー・USB 書き込みと A1 mini への直接印刷が LAN 内で完結します。
+
+## セットアップ
+
+以下は x86_64 Linux に Node.js 24.x、npm、Docker Engine、Compose、Buildx を用意し、印刷を無効にしたままスライスとプレビューを使う手順です。
+
+### 1. アプリと保存先を準備する
+
+リポジトリのルートで初回のみ `.env` を作成します。
 
 ```bash
 npm ci
 cp .env.example .env
-# .envのAPI_TOKEN、S3_SECRET_KEYをランダム値へ変更
-# 開発用にSEAWEED_DATA_DIR=./.data/seaweedfsを指定
+chmod 600 .env
 mkdir -p .data/seaweedfs
-docker compose up -d seaweedfs
-npm run dev
 ```
 
-既定は `HOST=0.0.0.0` / ポート3000でLANから接続できる。既存の `.env` が `HOST=127.0.0.1` の場合は `HOST=0.0.0.0` に変更してサーバーを再起動する。ローカル限定の運用は `HOST=127.0.0.1` を指定する。`/health`、[Swagger](http://localhost:3000/docs)、[OpenAPI JSON](http://localhost:3000/openapi.json)。SwaggerのAuthorizeへAPI_TOKENを入力。文書/UI資産はローカル配信。
+[設定例](.env.example)からコピーした `.env` の `API_TOKEN`（32 文字以上）と `S3_SECRET_KEY` をそれぞれ別のランダムな値に変更します。開発用の保存先は次のように設定します。
 
-同じLAN/Wi-Fiのスマホでは `http://サーバーのLAN-IP:3000/preview/{resultFileId}` を開くだけでプレビューが表示される。サーバーでAvahi等のmDNSが稼働している場合は `http://ホスト名.local:3000/preview/{resultFileId}` でも開ける（例: ホスト名 `raspberrypi` なら `raspberrypi.local`）。実際のIPは `hostname -I`、ホスト名は `hostname` で確認する。ファイアウォールを使う場合はLANからのTCP 3000を許可する。SeaweedFSのS3/管理ポートは引き続きホスト内で利用する。
+```dotenv
+DATA_DIR=./.data/app
+STORAGE_BACKEND=s3
+SEAWEED_DATA_DIR=./.data/seaweedfs
+```
 
-過去のスライスは `http://サーバーのLAN-IP:3000/history` に新しい順で表示され、名前・元ファイル名で検索できる。名前を付ける場合は `POST /api/slices` のJSONまたはmultipartで任意の `name` を指定する。未指定や既存のスライスは元モデルのファイル名を表示する。履歴は信頼するLAN内で認証なしのため、LAN内の利用者に名前とプレビューURLが見える。
+```bash
+docker compose up -d seaweedfs
+```
 
-プレビューは展開後32MiB以内のG-code全体を扱い、解析/描画を分割して進捗を表示する。描画用データはブラウザ/GPUに残るため、端末によって表示できる容量は異なる。上限を超える成果物はダウンロードを利用する。
+SeaweedFS の S3 ポートはホスト内にだけ公開されます。開発時にファイルもローカルに保存する場合は `STORAGE_BACKEND=local` に設定し、SeaweedFS の起動を省略できます。ファイルは `DATA_DIR/objects` に保存されます。
 
-`npm run check`で型/Lint/Format/自動テスト/サーバー・UIビルド。`npm run test:storage`で実S3確認。フロント開発は別ターミナルで`npm run dev:web`（同じAPIへproxy）。`STORAGE_BACKEND=local`はストレージ不要の開発用。
+### 2. スライス用ツールを準備する
 
-## 本番
+[同梱の Dockerfile](deploy/Dockerfile.tools) は **ARM64 専用** です。x86_64 ホストではビルド時と実行時の両方で ARM64 バイナリを実行できるようにします。現行の Ubuntu 環境では `qemu-user` と `qemu-user-binfmt` を使います。`/proc/sys/fs/binfmt_misc/qemu-aarch64` が有効で、フラグに `F` が含まれることを確認します。
 
-/var/lib/pi_wedgeを作成しSeaweedFSへbind mount。DATA_DIR=/var/lib/pi_wedge/appを設定、`.env`を600権限にする。`npm ci && npm run build`、`docker compose up -d`、`npm start`。アプリはOrca/FreeCADを利用するため初期構成はホスト上で起動する。systemd例はdeploy/、設定の絶対パスとサービスユーザーを実環境へ合わせる。nodeは24に固定。
-Orca/FreeCAD導入と`npm run profiles:prepare`は[スライサー手順](docs/slicer.md)。プリンター設定・実機確認は[printer](docs/printer.md)。依存の導入後は外部通信不要。DBとSeaweedFSを停止して/var/lib/pi_wedgeをバックアップ。
+```bash
+docker buildx build --platform linux/arm64 --load \
+  -t pi-wedge-tools:0.1 - < deploy/Dockerfile.tools
+npm run profiles:prepare
+```
 
-Orca2.4.2の公式ARM64版はglibc条件によりDebian12へ直接導入できない。新規のネイティブ構築はRaspberry Pi OSのDebian13系を選択する。Debian12では `TOOLS_BACKEND=docker` を利用する。[依存導入手順](docs/slicer.md)を参照。アプリ本体はNode24があればDebian12でも動作する。
+プロファイルの準備時に OrcaSlicer の固定バージョンから両機種の設定を取得します。`.env` の既定値は `native` なので、Docker で実行する場合は以下に変更します。アプリの実行ユーザーには Docker の操作権限が必要です。
 
-## 利用の流れ
+```dotenv
+TOOLS_BACKEND=docker
+TOOLS_IMAGE=pi-wedge-tools:0.1
+ORCA_BIN=/opt/squashfs-root/AppRun
+```
 
-AIにモデル作成を依頼→AIが認証済みAPIでSTL/STEPをスライス→完了したファイルのプレビューURLを受け取る→スマホでURLを開く→3D表示を確認し、サーバーに接続したUSBを選んで「書き込む」。スマホではログインやAPIトークン入力は不要。
+ARM64 Linux では同じイメージを QEMU なしで利用できます。ホストに直接ツールを導入する場合は `TOOLS_BACKEND=native` を選び、OrcaSlicer、Python 3、FreeCAD のパスを指定します。[スライサー手順](docs/slicer.md)にある AppImage と導入例は ARM64 向けです。
 
-`/api/*` はAI/管理用のBearer認証を維持。`/history` はreadyスライスの限定した一覧、`/preview/{uuid}` とその配下は指定UUIDのスライス結果を信頼するLANへ公開する。USB書き込みは同一Originの明示的POSTで行う。
-結果不明の印刷を自動再送しない。同じIdempotency-Keyで結果を参照し、実機確認後にresolve APIを使う。[API使用例](docs/api-design.md)を参照。
+### 3. ビルドして起動する
 
-MCPクライアントには `http://サーバーのLAN-IP:3000/mcp` をStreamable HTTPとして登録し、`Authorization: Bearer <API_TOKEN>` を設定する。MCPは用途とAPI/プレビューの使い方をモデルに伝える案内専用で、実際のアップロード・スライスはAPI、確認はブラウザのプレビューで行う。[MCP接続手順](docs/mcp.md)を参照。
+```bash
+npm run build
+npm start
+```
 
-開発用UIは `npm run dev:web`。実ブラウザ検証はAPIサーバー起動後 `npx playwright install --with-deps chromium` と `npm run test:e2e`。ブラウザ試験はUSB・プリンターのAPIをモックする。実スライス検証は `npm run test:slice -- model.stl model.step`（モデルと成果物を保存する）。同じDATA_DIRのサーバーを停止するか、検証専用DATA_DIRを指定して実行する。
+既定の待ち受けは `0.0.0.0:3000` です。**信頼する LAN 内だけに公開してください。** 履歴・プレビュー・成果物の取得、ブラウザからの再スライスや USB 書き込み、有効にした Studio 印刷にはログインが不要です。ホスト内だけで使う場合は `HOST=127.0.0.1` に設定します。
 
-プレビューの「プリンター」でスライス対象と印刷先をまとめて選ぶ。機種を変えると再スライスし、同じ機種の別のプリンターを選ぶと印刷先だけが変わる。元の結果は保持する。APIでは`options.printerProfile`に`a1-mini-0.4`（既定）または`p2s-0.4`を指定する。P2S成果物もUSBへの書き込み・ダウンロードに対応する。LAN印刷APIはA1 mini向け。
+同じ LAN から `http://ホスト名.local:3000/docs` を開きます。mDNS が使えない場合は `ホスト名.local` をサーバーの LAN IP に置き換えます。サーバーの起動は `/health` で確認できます。Swagger UI の **Authorize** に `API_TOKEN` を入力し、`GET /api/ready` で SQLite とストレージの接続を確認します。
 
-## プレートとUSB書き込み
+## スライスしてプレビューを開く
 
-複数プレートは `/preview/{plateUUID}/{previewUUID}` で選択し、下部サムネイル・統計・レイヤーを切り替える。プレートUUIDのみのURLは1枚目へリダイレクトする。履歴には先頭プレートの1件だけを表示し、集合全体の枚数を添える。プレビューのID欄で両UUIDを確認できる。従来の結果UUIDのURLも利用可能。
+1. Swagger UI または REST API の `POST /api/slices` に multipart の `file` として STL / STEP を送ります。P2S 用なら `options` に `{"printerProfile":"p2s-0.4"}` を指定します。任意の `name` が履歴の表示名になります。
+2. 返されたジョブの `id` で `GET /api/slices/{jobId}` を照会します。`state` が `succeeded` になったら、`resultFileId` を使って `http://ホスト名.local:3000/preview/{resultFileId}` を開きます。
+3. 造形経路、レイヤー、推定時間、フィラメント量を確認します。「プリンター」で機種を変えると、元モデルと設定を使って再スライスし、元の結果も残します。同じ機種の別のプリンターを選ぶと印刷先だけが変わります。
+4. 「ダウンロード」で端末に保存するか、「外部ストレージ」でサーバーの USB を選んで「書き込む」を押します。既存ファイルは上書きしません。[USB の準備と権限設定](docs/usb-storage.md)を参照してください。
 
-`POST /api/slices`のJSON・multipartに`parentId`として親プレビューの結果UUIDを渡すと、同じプレートUUIDの3MFへ別の枚を追加する。子を親として指定すると400となり、`error.parentId`にルートのUUIDを返す。親3MFのダウンロードは最新版、個別のAPIダウンロードと印刷は保存時点の成果物を使用する。[API仕様](docs/api-design.md#親プレビューへの追加スライス)を参照。
+過去の結果は `/history` で表示名や元ファイル名から検索できます。プレビューの容量上限は 1 枚あたり展開後の G-code で既定 32 MiB（`MAX_PREVIEW_MB`）です。上限を超えた場合も成果物をダウンロードできます。
 
-プレビューの「外部ストレージ」でサーバーに接続したUSBを選び、「書き込む」で `.gcode.3mf` を保存する。未マウントのUSBも一覧に表示し、書き込み時にマウントする。「更新」で接続し直したUSBを取得できる。保存対象はダウンロードと同じ最新のプレート集合全体で、既存ファイルは上書きしない。プリンター設定は不要。[OSの準備・権限・確認手順](docs/usb-storage.md)を参照。
+### 複数プレート
 
-Studioを有効にすると、履歴とプレビューのヘッダー右側に、`STUDIO_PRINTERS_FILE` の登録順でプリンターごとの●を表示する。灰はオフライン、緑は準備OK、オレンジはビジー。●をタップまたはクリックすると名前と状態を確認できる。表示中は15秒ごとに更新する。
+`POST /api/slices` の `parentId` に先頭プレートの結果 UUID を渡すと、同じ機種の別モデルを新しいプレートとして追加できます。履歴にはひとまとまりで表示され、プレビュー下部のサムネイルで切り替えられます。個別のプレートを共有する URL は `/preview/{plateUUID}/{previewUUID}` です。
 
-Studioバックエンドを有効にすると、USBの「書き込む」と同じ操作欄に「印刷開始」が表示される。「印刷開始」で確認画面を開き、印刷先のAMS状態を取得する。プレートと印刷先を確認し、AMSスロットまたは外部スプールを選んで「印刷」を押す。プレート一覧は切替中もDOM・画像・スクロール位置を保持し、TanStack QueryとTanStack Routerで取得・遷移を管理する。[プレビュー設計](docs/preview.md)を参照。
+ダウンロードと USB 書き込みは最新のプレート集合全体、プレビューからの印刷は選択中の 1 枚が対象です。[追加スライスの API 仕様](docs/api-design.md#親プレビューへの追加スライス)と[プレビュー仕様](docs/preview.md)を参照してください。
 
-## 印刷の制約
+### AI エージェントとの連携
 
-プリンターは既定で無効。LANアダプターはFTPS/MQTTを使用し、ファームウェアとLAN Only / Developer Modeの設定に依存する。印刷の`accepted`は要求受付を表し、造形完了を表さない。[設定・実機確認手順](docs/printer.md)を参照。
+`/api/*` と `/mcp` は `Authorization: Bearer <API_TOKEN>` が必要です。OpenAPI 3.1 の仕様は `/openapi.json` から取得できます。`/mcp`（Streamable HTTP）は使い方の案内専用です。エージェントは [REST API](docs/api-design.md) でアップロードとスライスを行い、利用者にプレビュー URL を渡します。[MCP 接続手順](docs/mcp.md)を参照してください。
 
-LANバックエンドの停止APIは`POST /api/printer/stop`（Bearer・Idempotency-Key UUID・JSON `{}`）。停止操作もSQLiteに保存し、同じキーでは再送しない。[API仕様と例](docs/api-design.md)を参照。
+## 印刷を有効にする場合
 
-造形完了・品質、停止REST API経由の実機キャンセル、AMS供給・複数プレートの実印刷、Pi 5の最大入力性能、実スマートフォンでの受入れは未検証。[検証記録・残る受入れ確認 #10](https://github.com/hapo31/pi_wedge/issues/10)で管理する。
+[プリンターの設定手順](docs/printer.md)に従って接続先を準備し、`PRINTER_ENABLED=true` と `PRINTER_BACKEND` を設定します。
 
-印刷ジョブ名には選択プレートの元ファイル名を使う。Studio 経由では再印刷を区別する短い識別子を付けて Bambu Cloud に送信する。[印刷時のジョブ名](docs/printer.md#印刷時のジョブ名)を参照。
+- **`studio`（実験的）** は x86_64 Linux 上の公式 Bambu Studio 2.9.2、Network Plug-in、専用 X11 セッション、クラウド状態サービスを使用します。A1 mini・P2S を合計 8 台まで登録でき、履歴とプレビューに各機器の状態を表示します。「印刷開始」でプレートと印刷先を確認し、AMS トレイまたは外部スプールを選び、「印刷」で送信します。元ファイル名に識別子を付けたジョブ名と印刷データが Bambu Cloud に送られます。停止は Studio または実機で行います。
+- **`lan`** は A1 mini に FTPS / MQTT で直接接続します。ファームウェアや LAN Only / Developer Mode の設定に依存します。印刷開始のほか、転送専用 API と停止 API が使えます。
 
-Studioバックエンドは実験的なオプション。公式Studio 2.9.2、Network Plug-in、専用X11セッションと印刷画面の登録が必要。公式 Network Plug-in を使うクラウド状態サービスを用意し、A1 mini / P2S を合計8台まで登録できる。状態・AMS・受付照合にもクラウドを使用し、本体との LAN 通信は行わない。印刷の確認画面には選択した機器名が表示される。[Studioの設定と検証手順](docs/printer.md#bambu-studioバックエンド)を参照。
+印刷 API の `accepted` は要求の受付を示します。造形完了は実機で確認してください。`unknown` の場合は自動再送しません。操作記録と実機を確認し、管理者が [resolve API](docs/api-design.md) で結果を確定します。
 
-Bambu Connectを使う場合は、通常モードのままWindows/Macへ成果物をダウンロードして手動で開く。[手順と制約](docs/printer.md#handyとの併用とbambu-connect)、[調査・未確認事項 #1](https://github.com/hapo31/pi_wedge/issues/1)を参照。
+## 運用と開発
 
-## ドキュメント
+- 本番では `DATA_DIR` と `SEAWEED_DATA_DIR` に永続化先を設定します。同じ `DATA_DIR` を使えるのは 1 プロセスだけです。バックアップ時はアプリと SeaweedFS を停止し、設定・SQLite・ファイル本体を一緒に保存します。[ストレージ](docs/storage.md)と [systemd の設定例](deploy/pi_wedge.service)を参照してください。
+- 開発時は `npm run dev` で API サーバーを起動します。API サーバーが配信する画面は `npm run build:web` で更新します。Vite の開発サーバーは `npm run dev:web` で起動できます。
+- `npm run check` で型、Lint、フォーマット、Vitest、サーバーと UI のビルドを確認します。ブラウザ試験は API サーバー起動後に Chromium を準備して `npm run test:e2e` を実行します。USB と印刷操作はモックです。
+- `npm run test:storage` は実際の S3 を使います。`npm run test:slice -- model.stl model.step` は実際のツールでスライスし、モデルと成果物を保存します。印刷は行いません。実行時はサーバーを停止するか、検証専用の `DATA_DIR` を指定してください。
 
-[コンセプト](docs/concept.md)、[アーキテクチャ](docs/architecture.md)、[API](docs/api-design.md)、[ストレージ](docs/storage.md)、[スライサー](docs/slicer.md)、[プリンター](docs/printer.md)、[プレビュー](docs/preview.md)、[USB書き込み](docs/usb-storage.md)、[MCP](docs/mcp.md)。開発規約は[AGENTS.md](AGENTS.md)。
+[アーキテクチャ](docs/architecture.md) · [開発規約](AGENTS.md) · [検証記録・課題](https://github.com/hapo31/pi_wedge/issues)
 
-調査・計画・検証・反映の経過は[GitHub Issues](https://github.com/hapo31/pi_wedge/issues)で管理する。過去の[フェーズ・実装履歴 #11](https://github.com/hapo31/pi_wedge/issues/11)と[README・運用文書の記録 #12](https://github.com/hapo31/pi_wedge/issues/12)も参照できる。
-
-アプリのコードはMIT。ダウンロードするOrca本体/プロファイルなど第三者成果物はそれぞれのライセンスが適用される。
+アプリのコードは [MIT ライセンス](LICENSE) です。OrcaSlicer 本体やプロファイルなどの第三者成果物には、それぞれのライセンスが適用されます。
