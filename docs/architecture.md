@@ -17,7 +17,7 @@ flowchart LR
   F --> S[ObjectStorage interface]
   S --> W[SeaweedFS mini / S3]
   Q --> O[Slicer interface / Orca adapter]
-  Q --> M[ModelConverter / FreeCAD]
+  Q --> M[ModelConverter / Open CASCADE]
   Q --> F
   P --> F
   P --> B[LAN printer / FTPS + MQTT TLS]

@@ -5,11 +5,10 @@ import { PRINTER_PROFILES } from '../domain/printers.js';
 import type { SliceOptions } from '../domain/schemas.js';
 import type { CommandRunner } from './command.js';
 import { AppError } from '../domain/errors.js';
-export class FreeCadConverter implements ModelConverter {
+export class StepConverter implements ModelConverter {
   constructor(
     private runner: CommandRunner,
     private python: string,
-    private modulePath: string,
     private maxBytes: number,
   ) {}
   async convert(
@@ -24,7 +23,6 @@ export class FreeCadConverter implements ModelConverter {
       JSON.stringify({
         input: input.path,
         output: path,
-        modulePath: this.modulePath,
         ...options,
         buildSize: PRINTER_PROFILES[printerProfile].size,
       }),
@@ -38,7 +36,7 @@ export class FreeCadConverter implements ModelConverter {
         PI_WEDGE_CONVERSION_CONFIG: config,
       },
     );
-    await writeFile(join(input.workDir, 'freecad.log'), log.stdout + '\n' + log.stderr, {
+    await writeFile(join(input.workDir, 'conversion.log'), log.stdout + '\n' + log.stderr, {
       mode: 0o600,
     });
     const size = (await stat(path)).size;

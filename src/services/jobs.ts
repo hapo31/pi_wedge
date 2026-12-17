@@ -241,7 +241,7 @@ export class JobService {
       } finally {
         if (workDir) {
           const logs = [];
-          for (const name of ['freecad.log', 'orca.log', 'append.log']) {
+          for (const name of ['conversion.log', 'orca.log', 'append.log']) {
             try {
               logs.push(name + '\n' + (await readFile(join(workDir, name), 'utf8')));
             } catch {

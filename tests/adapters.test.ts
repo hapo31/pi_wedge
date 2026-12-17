@@ -12,7 +12,7 @@ import { readConfig } from '../src/config.js';
 import { PrintOptionsSchema } from '../src/domain/schemas.js';
 import { openGcode, inspectGcode } from '../src/adapters/gcode.js';
 import { OrcaSlicerAdapter } from '../src/adapters/orca.js';
-import { FreeCadConverter } from '../src/adapters/converter.js';
+import { StepConverter } from '../src/adapters/converter.js';
 import { GCODE, storedZip, storedEntries, TOKEN } from './helpers.js';
 const dirs: string[] = [];
 afterEach(async () => {
@@ -63,7 +63,7 @@ describe('external command runner', () => {
     delete process.env.PRINTER_ACCESS_CODE;
   });
 });
-describe('Orca and FreeCAD boundaries (fake runner, no hardware claim)', () => {
+describe('Orca and STEP conversion boundaries (fake runner, no hardware claim)', () => {
   it.each(['a1-mini-0.4', 'p2s-0.4'] as const)(
     'uses flattened %s profiles and verifies the container',
     async (printerProfile) => {
@@ -135,20 +135,19 @@ describe('Orca and FreeCAD boundaries (fake runner, no hardware claim)', () => {
             return { stdout: '', stderr: '' };
           }),
         };
-      const converter = new FreeCadConverter(
-        runner,
-        '/usr/bin/python3',
-        '/usr/lib/freecad/lib',
-        1000,
-      );
+      const converter = new StepConverter(runner, '/usr/bin/python3', 1000);
       const result = await converter.convert(
         { id: randomUUID(), path: join(dir, 'input.step'), workDir: dir, format: 'step' },
         { linearDeflection: 0.2, angularDeflection: 0.5 },
         printerProfile,
       );
-      expect(JSON.parse(await readFile(join(dir, 'conversion.json'), 'utf8')).buildSize).toBe(
-        printerProfile === 'a1-mini-0.4' ? 180 : 256,
-      );
+      expect(JSON.parse(await readFile(join(dir, 'conversion.json'), 'utf8'))).toEqual({
+        input: join(dir, 'input.step'),
+        output: join(dir, 'converted.stl'),
+        linearDeflection: 0.2,
+        angularDeflection: 0.5,
+        buildSize: printerProfile === 'a1-mini-0.4' ? 180 : 256,
+      });
       expect(result.format).toBe('stl');
       expect(runner.run).toHaveBeenCalledWith('/usr/bin/python3', expect.any(Array), dir, {
         PI_WEDGE_CONVERSION_CONFIG: join(dir, 'conversion.json'),

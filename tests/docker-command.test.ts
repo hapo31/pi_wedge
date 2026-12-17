@@ -13,7 +13,7 @@ it('isolates the command, mounts only job/profiles/converter, and always cleans 
   const runner = { run: vi.fn(async () => ({ stdout: 'ok', stderr: '' })) },
     cleanup = { run: vi.fn(async () => ({ stdout: '', stderr: '' })) };
   await new DockerCommandRunner(runner, config, cleanup).run(
-    '/opt/squashfs-root/AppRun',
+    '/opt/orcaslicer/AppRun',
     ['--slice', '1'],
     '/tmp/isolated-data/tmp/job',
   );
@@ -27,7 +27,7 @@ it('isolates the command, mounts only job/profiles/converter, and always cleans 
       '4g',
       '--cpus',
       '3',
-      'pi-wedge-tools:0.1',
+      'pi-wedge-tools:2.4.2-ocp',
       '--slice',
       '1',
     ]),

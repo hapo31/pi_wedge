@@ -88,10 +88,10 @@ export class BoundedToolWorkspace implements JobWorkspace {
 export class WorkspaceCommandRunner implements CommandRunner {
   constructor(
     private runner: CommandRunner,
-    private workspace: BoundedToolWorkspace,
+    private workspace?: BoundedToolWorkspace,
   ) {}
   async run(command: string, args: string[], cwd: string, extraEnv: Record<string, string> = {}) {
-    await this.workspace.check(cwd);
+    await this.workspace?.check(cwd);
     const home = join(cwd, '.tool-home'),
       temp = join(cwd, '.tool-tmp'),
       cache = join(cwd, '.tool-cache'),
@@ -108,10 +108,10 @@ export class WorkspaceCommandRunner implements CommandRunner {
     return this.runner.run(command, args, cwd, {
       ...extraEnv,
       HOME: home,
-      FREECAD_USER_HOME: home,
       TMPDIR: temp,
       TMP: temp,
       TEMP: temp,
+      XDG_RUNTIME_DIR: temp,
       XDG_CACHE_HOME: cache,
       XDG_CONFIG_HOME: config,
     });

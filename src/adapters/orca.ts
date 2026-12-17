@@ -117,7 +117,7 @@ export class OrcaSlicerAdapter implements Slicer {
       let log;
       try {
         log = await this.runner.run(
-          this.config.FREECAD_PYTHON,
+          this.config.TOOLS_PYTHON,
           [
             resolve('scripts/append-plate.py'),
             parent.path,
@@ -166,7 +166,7 @@ export class OrcaSlicerAdapter implements Slicer {
     const output = join(workDir, 'bambu.gcode.3mf');
     try {
       await this.runner.run(
-        this.config.FREECAD_PYTHON,
+        this.config.TOOLS_PYTHON,
         [
           resolve('scripts/append-plate.py'),
           '--bambu-settings',

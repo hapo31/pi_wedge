@@ -92,4 +92,4 @@ Vitestで抽象化、UUID、入力、キュー状態、再起動、ストレー�
 
 `npm run check`（型、Lint、Format、Vitest、サーバー/UIビルド）。S3変更時は `npm run test:storage` とComposeコンテナ再作成後の読取。ハードウェア検証の手順はdocs/slicer.md・docs/printer.mdに維持し、実行結果は対応するGitHub Issueへ記録する。生成ファイル、.env、秘密、データをコミットしない。
 
-実ブラウザ変更はAPIサーバー起動後 `npm run test:e2e`。実CLI変更は `npm run test:slice -- MODEL`（実ストレージへ保存、印刷しない）。対象ツール: Orca2.4.2/FreeCAD1.0、ARM64 Debian13。Debian12へのOrca直接導入はglibc非互換。実機/ソフトウェアの検証結果はGitHub Issueへ記録する。
+実ブラウザ変更はAPIサーバー起動後 `npm run test:e2e`。実CLI変更は `npm run test:slice -- MODEL`（実ストレージへ保存、印刷しない）。対象ツール: OrcaSlicer 2.4.2 / Open CASCADE（OCP）、x86_64 Ubuntu 26.04・ARM64 Debian13。Debian12へのOrca直接導入はglibc非互換。実機/ソフトウェアの検証結果はGitHub Issueへ記録する。

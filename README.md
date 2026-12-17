@@ -17,12 +17,12 @@ STL / STEP を Bambu Lab A1 mini・P2S 向けにスライスし、スマホや P
 
 - **アプリ** はホスト上の Node.js 24.x で動作します。1 プロセスで REST API、Swagger UI、React の履歴・プレビュー画面、スライスキューを提供します。同時スライスは 1 件、待機は既定で最大 20 件です。
 - **保存先** はデータの種類で分かれます。メタデータ・ジョブ・印刷操作は SQLite に、モデルと成果物は SeaweedFS（S3 互換）に保存します。[Compose](compose.yaml) で起動するのは SeaweedFS だけです。
-- **スライス** には OrcaSlicer 2.4.2、STEP のメッシュ変換には FreeCAD を使います。現行環境では ARM64 用のツールイメージを QEMU 経由で実行します。ツールの実行中はコンテナのネットワークを無効にします。
+- **スライス** には OrcaSlicer 2.4.2、STEP のメッシュ変換には Open CASCADE を使います。両方ともホストの CPU に対応するバイナリを直接起動します。SolidCraft などのモデリングツールからは STL / STEP を出力してください。
 - **印刷** には現行環境で Bambu Studio を使い、印刷データの送信と機器の状態取得を Bambu Cloud 経由で行います。Studio を使わない構成では、導入後のスライス・保存・プレビュー・USB 書き込みと A1 mini への直接印刷が LAN 内で完結します。
 
 ## セットアップ
 
-以下は x86_64 Linux に Node.js 24.x、npm、Docker Engine、Compose、Buildx を用意し、印刷を無効にしたままスライスとプレビューを使う手順です。
+以下は x86_64 Linux に Node.js 24.x、npm、Docker Engine、Compose を用意し、印刷を無効にしたままスライスとプレビューを使う手順です。
 
 ### 1. アプリと保存先を準備する
 
@@ -51,23 +51,15 @@ SeaweedFS の S3 ポートはホスト内にだけ公開されます。開発時
 
 ### 2. スライス用ツールを準備する
 
-[同梱の Dockerfile](deploy/Dockerfile.tools) は **ARM64 専用** です。x86_64 ホストではビルド時と実行時の両方で ARM64 バイナリを実行できるようにします。現行の Ubuntu 環境では `qemu-user` と `qemu-user-binfmt` を使います。`/proc/sys/fs/binfmt_misc/qemu-aarch64` が有効で、フラグに `F` が含まれることを確認します。
-
-```bash
-docker buildx build --platform linux/arm64 --load \
-  -t pi-wedge-tools:0.1 - < deploy/Dockerfile.tools
-npm run profiles:prepare
-```
-
-プロファイルの準備時に OrcaSlicer の固定バージョンから両機種の設定を取得します。`.env` の既定値は `native` なので、Docker で実行する場合は以下に変更します。アプリの実行ユーザーには Docker の操作権限が必要です。
+[ネイティブ版の導入手順](docs/slicer.md#ネイティブ版の導入)に従って、ホスト用の OrcaSlicer と STEP 変換用 Python 環境を用意します。`.env` の設定例は次の通りです。
 
 ```dotenv
-TOOLS_BACKEND=docker
-TOOLS_IMAGE=pi-wedge-tools:0.1
-ORCA_BIN=/opt/squashfs-root/AppRun
+TOOLS_BACKEND=native
+ORCA_BIN=/opt/orcaslicer/AppRun
+TOOLS_PYTHON=/opt/pi-wedge-venv/bin/python3
 ```
 
-ARM64 Linux では同じイメージを QEMU なしで利用できます。ホストに直接ツールを導入する場合は `TOOLS_BACKEND=native` を選び、OrcaSlicer、Python 3、FreeCAD のパスを指定します。[スライサー手順](docs/slicer.md)にある AppImage と導入例は ARM64 向けです。
+続いて `npm run profiles:prepare` で固定バージョンの両機種のプロファイルを取得します。ツールを隔離して実行する場合は [Docker の設定](docs/slicer.md#docker-による隔離実行任意)を参照してください。
 
 ### 3. ビルドして起動する
 

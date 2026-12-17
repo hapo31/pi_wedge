@@ -8,7 +8,7 @@ import { DockerCommandRunner } from './adapters/docker-command.js';
 import { ProcessRunner } from './adapters/command.js';
 import { BoundedToolWorkspace, WorkspaceCommandRunner } from './adapters/tool-workspace.js';
 import { OrcaSlicerAdapter } from './adapters/orca.js';
-import { FreeCadConverter } from './adapters/converter.js';
+import { StepConverter } from './adapters/converter.js';
 import { BambuLanPrinter, DisabledPrinter } from './adapters/printer.js';
 import { studioPrinters } from './adapters/studio-printer.js';
 import { FileService } from './services/files.js';
@@ -70,16 +70,11 @@ export async function bootstrap(config: Config) {
       ? new DockerCommandRunner(nativeRunner, config)
       : nativeRunner;
   const workspace = config.TOOLS_WORKSPACE_DIR ? new BoundedToolWorkspace(config) : undefined;
-  const runner = workspace ? new WorkspaceCommandRunner(toolRunner, workspace) : toolRunner;
+  const runner = new WorkspaceCommandRunner(toolRunner, workspace);
   const jobs = new JobService(
     files,
     new OrcaSlicerAdapter(runner, config),
-    new FreeCadConverter(
-      runner,
-      config.FREECAD_PYTHON,
-      config.FREECAD_MODULE_PATH,
-      config.MAX_ARTIFACT_MB * 1048576,
-    ),
+    new StepConverter(runner, config.TOOLS_PYTHON, config.MAX_ARTIFACT_MB * 1048576),
     config.DATA_DIR,
     config.SLICE_CONCURRENCY,
     config.MAX_QUEUED_JOBS,

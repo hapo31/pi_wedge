@@ -99,10 +99,10 @@ it('collects tool temporary/home/cache paths and rejects mount loss before invok
   expect(runner.run).toHaveBeenCalledWith('configured-tool', ['fixed'], cwd, {
     CONVERSION_CONFIG: 'configuration',
     HOME: join(cwd, '.tool-home'),
-    FREECAD_USER_HOME: join(cwd, '.tool-home'),
     TMPDIR: join(cwd, '.tool-tmp'),
     TMP: join(cwd, '.tool-tmp'),
     TEMP: join(cwd, '.tool-tmp'),
+    XDG_RUNTIME_DIR: join(cwd, '.tool-tmp'),
     XDG_CACHE_HOME: join(cwd, '.tool-cache'),
     XDG_CONFIG_HOME: join(cwd, '.tool-config'),
   });
@@ -123,4 +123,21 @@ it('refuses tool-created links before a later command can mount a host directory
     code: 'tool_workspace_unavailable',
   });
   expect(runner.run).not.toHaveBeenCalled();
+});
+
+it('uses a private tool home and runtime directory on ordinary disk too', async () => {
+  const cwd = await fs.mkdtemp(join(tmpdir(), 'pi-wedge-disk-'));
+  directories.push(cwd);
+  const runner = { run: vi.fn(async () => ({ stdout: '', stderr: '' })) };
+  await new WorkspaceCommandRunner(runner).run('tool', [], cwd);
+  expect(runner.run).toHaveBeenCalledWith(
+    'tool',
+    [],
+    cwd,
+    expect.objectContaining({
+      HOME: join(cwd, '.tool-home'),
+      XDG_RUNTIME_DIR: join(cwd, '.tool-tmp'),
+    }),
+  );
+  expect((await fs.stat(join(cwd, '.tool-tmp'))).mode & 0o777).toBe(0o700);
 });

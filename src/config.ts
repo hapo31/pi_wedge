@@ -28,12 +28,11 @@ const envSchema = z.object({
   TOOLS_IMAGE: z
     .string()
     .regex(/^[a-zA-Z0-9_./:@-]+$/)
-    .default('pi-wedge-tools:0.1'),
+    .default('pi-wedge-tools:2.4.2-ocp'),
   ORCA_BIN: z.string().default('/opt/orcaslicer/AppRun'),
   ORCA_XVFB: bool,
   PROFILE_DIR: z.string().default('./profiles/generated'),
-  FREECAD_PYTHON: z.string().default('/usr/bin/python3'),
-  FREECAD_MODULE_PATH: z.string().default('/usr/lib/freecad-python3/lib'),
+  TOOLS_PYTHON: z.string().default('/usr/bin/python3'),
   PRINTER_ENABLED: bool,
   PRINTER_BACKEND: z.enum(['lan', 'studio']).default('lan'),
   STUDIO_CLOUD_SOCKET: z.string().default('/run/piw-studio-cloud.sock'),
