@@ -98,6 +98,67 @@ class DriverTests(unittest.TestCase):
         ambiguous = dict(PLAN, **{'0': PLAN['3']})
         self.assertRaises(driver.ScreenMismatch, driver.identify_ams, image(3), ambiguous)
 
+    def test_previous_send_window_must_close_on_its_own_before_opening_next_job(self):
+        path = Path('next.gcode.3mf')
+        workflow = dict(open=[dict(title='$project', point=[10, 10])], submit=dict(title=TITLE))
+        with self.assertRaisesRegex(driver.PreparationFailed, 'main'):
+            driver.load_project(path, workflow)
+        self.click.assert_not_called()
+        self.xdo.assert_not_called()
+
+        project = ('1', 'previous.gcode', '11')
+        chooser = ('4', 'Choose one file (3mf):', '11')
+        self.active.side_effect = [('2', TITLE, '11'), project, project, chooser, chooser,
+                                   chooser, ('1', 'next.gcode', '11')]
+        self.mock('check', return_value='1')
+        driver.step_window.return_value = '1'
+        session = driver.load_project(path, workflow)
+        self.assertEqual(session, dict(project='1', pid='11', job='next'))
+        self.click.assert_called_once_with('1', [10, 10], '11', False)
+        self.assertNotIn(call('key', 'Escape'), self.xdo.call_args_list)
+
+    def test_disabled_timelapse_off_and_stale_hover_are_independent(self):
+        plan = {'3': workflow(3)}
+        plan['3']['amsDialog']['offsets'] = []
+        submit = plan['3']['submit']
+        submit['size'] = [700, 660]
+        option, send = submit['anchors'][2:]
+        option.update(rect=[249, 482, 97, 34],
+                      sha256='3f0854feb7f70a17220a8d661003944ca0bbceb0272e7a32fb658f6022141c0a')
+        send['sha256'] = driver.SEND_NORMAL
+        hashes = {tuple(a['rect']): a['sha256'] for a in submit['anchors']}
+        off = tuple(option['rect'])
+        disabled = 'be334c4a215c14557e12d99caa2addbe48732c38d64ed9c4b3244ba3d9807904'
+        self.assertFalse(driver.matches_option([700, 661], option, disabled))
+        self.assertFalse(driver.matches_option([700, 660], dict(option, sha256='0' * 64), disabled))
+        self.assertTrue(driver.matches_option([700, 660], dict(option, sha256=disabled), hashes[off]))
+        hashes[off] = disabled
+        self.capture.return_value = (700, 660)
+        self.mock('hash_region', side_effect=lambda im, rect: hashes[tuple(rect)])
+        self.assertEqual(driver.verify_target('2', TITLE, SESSION, plan, '3'), '2')
+
+        button = tuple(send['rect'])
+        hashes[button] = driver.SEND_HOVER
+        self.assertRaises(driver.ScreenMismatch, driver.verify_target, '2', TITLE, SESSION, plan, '3')
+
+        def move(action, *args):
+            if action == 'mousemove' and args[1] == '1':
+                hashes[button] = driver.SEND_NORMAL
+            return b'test-job.gcode'
+
+        self.xdo.side_effect = move
+        with patch.object(driver.time, 'sleep'):
+            self.assertEqual(driver.dialog_state('2', TITLE, SESSION, plan, recover_hover=True),
+                             ('3', 0, 0))
+        self.click.assert_not_called()
+        self.assertEqual(driver.verify_target('2', TITLE, SESSION, plan, '3'), '2')
+        hashes[off] = '0' * 64
+        self.assertRaises(driver.ScreenMismatch, driver.verify_target, '2', TITLE, SESSION, plan, '3')
+        # An identical toggle at a different location must not inherit the exception.
+        option['rect'] = [249, 515, 97, 34]
+        hashes[tuple(option['rect'])] = disabled
+        self.assertRaises(driver.ScreenMismatch, driver.verify_target, '2', TITLE, SESSION, plan, '3')
+
     def hover_image(self):
         hovered = image(3)
         anchor = PLAN['3']['submit']['anchors'][-1]
@@ -167,6 +228,49 @@ class DriverTests(unittest.TestCase):
         with self.assertRaisesRegex(driver.PreparationFailed, 'ams'):
             driver.prepare_ams(SESSION.copy(), PLAN, '3')
         self.click.assert_called_once_with('1', [100, 30], '11')
+        self.assertNotIn(call('key', 'Escape'), self.xdo.call_args_list)
+
+    def test_unknown_option_only_allows_escape_then_one_fresh_preparation(self):
+        changed = image(3)
+        changed[4][70 * changed[2] + 30 * 4] ^= 1
+        self.capture.side_effect = [changed, changed, image(0), image(3)]
+        project = ('1', 'test-job.gcode', '11')
+        dialog = ('2', TITLE, '11')
+        self.active.side_effect = [project, dialog, dialog, dialog, dialog, project,
+                                   project, dialog, dialog, dialog, dialog, dialog]
+        driver.prepare_ams(SESSION.copy(), PLAN, '3')
+        self.assertEqual([c for c in self.xdo.call_args_list if c.args[0] != 'getwindowname'],
+                         [call('key', 'Escape')])
+        self.assertEqual(self.click.call_args_list, [
+            call('1', [100, 30], '11'), call('1', [100, 30], '11'),
+            call('2', (12, 32), '11'), call('3', [50, 50], '11', True),
+        ])
+
+    def test_unknown_option_blocks_submit_but_allows_cancel_with_intact_marker(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'test-job.gcode.3mf'
+            marker = path.with_suffix('.prepared.json')
+            marker.write_text(json.dumps(dict(SESSION, supply='3')))
+            self.capture.return_value[4][70 * 640 + 30 * 4] ^= 1
+            self.assertFalse(driver.submit(path, PLAN, '3', marker))
+            self.assertTrue(marker.exists())
+            self.active.side_effect = [('2', TITLE, '11'), ('2', TITLE, '11'),
+                                       ('1', 'test-job.gcode', '11')]
+            driver.cancel(path, PLAN, '3', marker)
+            self.xdo.assert_called_with('key', 'Escape')
+            self.assertFalse(marker.exists())
+            self.click.assert_not_called()
+
+    def test_no_escape_for_unknown_printer_slot_button_or_ambiguous_layout(self):
+        for index in (0, 1, 3):
+            bad = image(3)
+            x, y, _, _ = PLAN['3']['submit']['anchors'][index]['rect']
+            bad[4][y * bad[2] + x * 4] ^= 128
+            self.capture.return_value = bad
+            self.assertRaises(driver.ScreenMismatch, driver.dismiss, SESSION, PLAN, '3')
+        self.capture.return_value = image(3)
+        ambiguous = dict(PLAN, **{'0': PLAN['3']})
+        self.assertRaises(driver.ScreenMismatch, driver.dismiss, SESSION, ambiguous, '3')
         self.assertNotIn(call('key', 'Escape'), self.xdo.call_args_list)
 
     def test_no_escape_on_changed_session_or_popup(self):

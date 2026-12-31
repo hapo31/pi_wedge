@@ -151,14 +151,28 @@ def stage(name):
         raise PreparationFailed(name) from error
 
 
-# Exact X11 Send button calibration. Hover is only a cue to move the pointer.
+# Exact X11 Send button calibration. Hover never permits a click.
 SEND_NORMAL = 'b80d5effc95ac242f5459f2565f248bf765e6a9e15c91816b8d8e284a864ac26'
 SEND_HOVER = '14bd9211432fa4ad40b9962fc1cc044baaeafc78aa798ed5b6187dae1ff08050'
 
+# Studio 2.9.2 renders the same Off selection in green or disabled grey.
+# The enabled toggle also appears elsewhere, so pin the control and geometry.
+TIMELAPSE_OFF = {
+    '3f0854feb7f70a17220a8d661003944ca0bbceb0272e7a32fb658f6022141c0a',
+    'be334c4a215c14557e12d99caa2addbe48732c38d64ed9c4b3244ba3d9807904',
+}
 
-def identify_ams(image, plan, *, hover=False):
-    """Match a single complete registered dialog, never independent fuzzy regions."""
-    matches = []
+
+def matches_option(size, anchor, actual):
+    expected = anchor['sha256']
+    return actual == expected or (
+        size == [700, 660] and anchor['rect'] == [249, 482, 97, 34]
+        and expected in TIMELAPSE_OFF and actual in TIMELAPSE_OFF
+    )
+
+
+def ams_layouts(image, plan):
+    """Identify the printer, slot and Send together. Keep option verification separate."""
     for supply, workflow in plan.items():
         layout = workflow.get('amsDialog')
         submit = workflow['submit']
@@ -168,18 +182,32 @@ def identify_ams(image, plan, *, hover=False):
             shifts = {layout['printerAnchor']: dy, layout['slotAnchor']: slot_dy}
             sx, sy = submit['point']
             found_send = False
+            hovered = False
+            options_match = True
             for index, anchor in enumerate(submit['anchors']):
                 x, y, w, h = anchor['rect']
                 expected = anchor['sha256']
-                if (hover and index not in shifts and x <= sx < x + w and y <= sy < y + h
-                        and expected == SEND_NORMAL):
-                    expected = SEND_HOVER
+                actual = hash_region(image, [x, y + shifts.get(index, 0), w, h])
+                if index in shifts:
+                    if actual != expected:
+                        break
+                elif x <= sx < x + w and y <= sy < y + h:
                     found_send = True
-                if hash_region(image, [x, y + shifts.get(index, 0), w, h]) != expected:
-                    break
+                    if expected == SEND_NORMAL and actual == SEND_HOVER:
+                        hovered = True
+                    elif actual != expected:
+                        break
+                elif not matches_option(submit['size'], anchor, actual):
+                    options_match = False
             else:
-                if not hover or found_send:
-                    matches.append((supply, dy, slot_dy))
+                if found_send:
+                    yield (supply, dy, slot_dy), hovered, options_match
+
+
+def identify_ams(image, plan, *, hover=False):
+    """All options must match to select a tray, clear a hover or send."""
+    matches = [state for state, hovered, verified in ams_layouts(image, plan)
+               if verified and hovered == hover]
     require(len(matches) == 1)
     return matches[0]
 
@@ -189,9 +217,13 @@ def verify_job(project, pid, job):
     require(matches_job(xdo('getwindowname', project).decode(), job))
 
 
-def dialog_state(window, title, session, plan, *, recover_hover=False):
+def verify_dialog(window, title, session):
     require(window == session['dialog'] and title == 'Send print job')
     verify_job(session['project'], session['pid'], session['job'])
+
+
+def dialog_state(window, title, session, plan, *, recover_hover=False):
+    verify_dialog(window, title, session)
     image = screenshot(window)
     try:
         return identify_ams(image, plan)
@@ -235,8 +267,12 @@ def dismiss(session, plan, supply):
     window, title, pid = active()
     require(pid == session['pid'])
     if plan[supply].get('amsDialog'):
+        verify_dialog(window, title, session)
+        # A changed option must block all clicks, but must not strand our own
+        # unsent dialog. Only Escape may use this narrower identity check.
+        require(len(list(ams_layouts(screenshot(window), plan))) == 1)
         require(not list(popup_candidates(pid, plan[supply]['steps'][2]['title'])))
-        dialog_state(window, title, session, plan, recover_hover=True)
+        verify_job(session['project'], pid, session['job'])
     else:
         verify_target(window, title, session, plan, supply)
     require(active() == (window, title, pid))
@@ -287,7 +323,7 @@ def prepare_ams(session, plan, supply):
                 wait_for(lambda wid, name: verify_target(wid, name, session, plan, supply), pid)
             return
         except PreparationFailed as failure:
-            # A still-visible popup or a changed/unrecognized dialog must not receive Escape.
+            # Never send Escape through a popup or to a different job.
             try:
                 dismiss(session, plan, supply)
             except DRIVER_ERRORS:
@@ -305,7 +341,15 @@ def load_project(path, workflow):
     with stage('main'):
         window, title, pid = active()
         file_dialog = 'Choose one file (3mf):'
-        require(title != workflow['submit']['title'] and title != file_dialog)
+        require(title != file_dialog)
+        if title == workflow['submit']['title']:
+            # Cloud acceptance can precede Studio closing the previous dialog.
+            # Never dismiss a previous job or reuse its window as the project.
+            def restored(wid, name):
+                require(wid != window and name not in (title, file_dialog))
+                return check(wid, '$project', workflow['open'][0])
+
+            window = wait_for(restored, pid)
     for step in workflow['open']:
         target = wait_for(lambda wid, name: step_window(wid, name, step, pid, window), pid)
         click(target, step['point'], pid, step.get('popup', False))
