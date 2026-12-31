@@ -3,6 +3,7 @@ import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { errorMessage } from './api.js';
 import { historyOptions, validateHistorySearch } from './query-options.js';
+import { VersionPicker } from './VersionPicker.js';
 import { PrinterIndicators } from './PrinterIndicators.js';
 
 function duration(seconds: number | null) {
@@ -59,38 +60,35 @@ export function History() {
         {items.length > 0 && (
           <div className="history-list">
             {items.map((item) => (
-              <Link
-                className="history-row"
-                to={
-                  item.plateId && item.previewId
-                    ? '/preview/$plateId/$previewId'
-                    : '/preview/$plateId'
-                }
-                params={{ plateId: item.plateId ?? item.id, previewId: item.previewId ?? '' }}
-                // Short/legacy URLs use Hono's canonical UUID redirect.
-                reloadDocument={!item.plateId || !item.previewId}
-                key={item.id}
-              >
-                <span className="history-name">
-                  {item.name}
-                  {item.plateCount && item.plateCount > 1 ? (
-                    <small className="history-plates">{item.plateCount}枚</small>
-                  ) : null}
-                </span>
-                <time dateTime={item.createdAt}>
-                  {new Date(item.createdAt).toLocaleString('ja-JP', {
-                    dateStyle: 'medium',
-                    timeStyle: 'short',
-                  })}
-                </time>
-                <span>{duration(item.estimatedSeconds)}</span>
-                <span>
-                  {item.filamentGrams === null ? '—' : `${item.filamentGrams.toFixed(1)} g`}
-                </span>
-                <span className="history-arrow" aria-hidden="true">
-                  →
-                </span>
-              </Link>
+              <div className="history-entry" key={item.rootId}>
+                <Link
+                  className="history-row"
+                  to="/history/$rootId/latest"
+                  params={{ rootId: item.rootId }}
+                  preload={false}
+                >
+                  <span className="history-name">
+                    {item.name}
+                    {item.plateCount && item.plateCount > 1 ? (
+                      <small className="history-plates">{item.plateCount}枚</small>
+                    ) : null}
+                  </span>
+                  <time dateTime={item.createdAt}>
+                    {new Date(item.createdAt).toLocaleString('ja-JP', {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    })}
+                  </time>
+                  <span>{duration(item.estimatedSeconds)}</span>
+                  <span>
+                    {item.filamentGrams === null ? '—' : `${item.filamentGrams.toFixed(1)} g`}
+                  </span>
+                  <span className="history-arrow" aria-hidden="true">
+                    →
+                  </span>
+                </Link>
+                {item.rootId !== item.id && <VersionPicker rootId={item.rootId} />}
+              </div>
             ))}
           </div>
         )}

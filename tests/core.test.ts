@@ -216,7 +216,7 @@ describe('persistent asynchronous jobs and swappable slicer', () => {
       f = await c.files.upload(new File([MODEL], 'a.stl'));
     const original = c.repository.save.bind(c.repository);
     const save = vi.spyOn(c.repository, 'save').mockImplementation((kind, value) => {
-      if (kind === 'job' && 'state' in value && value.state === 'succeeded')
+      if (kind === 'job' && 'finishedAt' in value && value.finishedAt)
         throw new Error('database unavailable');
       return original(kind, value);
     });

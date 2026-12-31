@@ -7,6 +7,7 @@ import {
   getPrinterIndicators,
   getPrinterStatus,
   getThumbnail,
+  getVersions,
 } from './preview-queries.js';
 import { SerialFetch } from './serial-fetch.js';
 
@@ -95,5 +96,14 @@ export function thumbnailOptions(plateId: string, previewId: string) {
     staleTime: Infinity,
     gcTime: 0,
     structuralSharing: false,
+  });
+}
+
+export function versionOptions(rootId: string) {
+  return queryOptions({
+    queryKey: ['versions', rootId],
+    queryFn: ({ signal }) => getVersions(rootId, signal),
+    staleTime: 0,
+    gcTime: 0,
   });
 }

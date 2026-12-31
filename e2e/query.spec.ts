@@ -138,6 +138,7 @@ test('appends history pages, preserves them after failure, and isolates late pag
     oldStarted = false;
   const item = (id: string, name: string) => ({
     id,
+    rootId: id,
     plateId,
     previewId: id,
     name,

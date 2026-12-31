@@ -27,6 +27,7 @@ import {
   StopRequestSchema,
   SliceOptionsSchema,
   SliceNameSchema,
+  VersionCommentSchema,
   Uuid,
 } from './domain/schemas.js';
 import { AppError, safeError, logError } from './domain/errors.js';
@@ -56,25 +57,35 @@ const exampleId = '0198cdf0-b8f1-4de0-8d67-2d9e95ed019c';
 const UploadSchema = z
   .object({ file: z.instanceof(File).openapi({ type: 'string', format: 'binary' }) })
   .strict();
+const sliceFields = {
+  name: SliceNameSchema.optional(),
+  parentId: Uuid.optional(),
+  baseId: Uuid.optional().openapi({
+    description: 'Direct parent version (ready first-plate result UUID).',
+  }),
+  comment: VersionCommentSchema.optional(),
+};
+const validSliceFields = (body: { parentId?: string; baseId?: string; comment?: string }) =>
+  !body.parentId || (!body.baseId && !body.comment);
 const SliceBody = z
   .object({
     fileId: Uuid,
-    name: SliceNameSchema.optional(),
-    parentId: Uuid.optional(),
+    ...sliceFields,
     options: SliceOptionsSchema.default(SliceOptionsSchema.parse({})),
   })
-  .strict();
+  .strict()
+  .refine(validSliceFields);
 const SliceMultipart = z
   .object({
     file: z.instanceof(File).openapi({ type: 'string', format: 'binary' }),
-    name: SliceNameSchema.optional(),
-    parentId: Uuid.optional(),
+    ...sliceFields,
     options: z.string().max(4096).optional().openapi({
       description: 'JSON-encoded SliceOptions. Omit for A1 mini defaults.',
       example: '{"layerHeight":0.2,"infillDensity":15,"support":false}',
     }),
   })
-  .strict();
+  .strict()
+  .refine(validSliceFields);
 export function createApp(services?: Services & { ready?: boolean }) {
   let browserPreview: PreviewService | undefined;
   const app = new OpenAPIHono({
@@ -452,7 +463,9 @@ export function createApp(services?: Services & { ready?: boolean }) {
         security: secured,
         summary: 'Queue a non-blocking A1 mini or P2S slice',
         description:
-          'Accept an existing model UUID (JSON), or upload STL/STEP and JSON-encoded options (multipart). Optional parentId is the root preview result UUID: append the new slice as a separate plate to its 3MF plate set; successful append jobs and file metadata include the new plate number as plate (authenticated printing defaults to that saved plate when options.plate is omitted); the plate UUID stays stable and existing preview UUIDs stay valid. A child preview UUID returns 400 parent_slice_required with error.parentId set to the root preview UUID. Root must be ready and server-generated. Jobs append serially to the latest successful container; failed jobs leave it unchanged. Optional name is a 1–80 character display label saved with the job and result; older or unnamed slices show the model filename. queued → running → succeeded/failed. Poll GET /api/slices/{jobId}; only succeeded has resultFileId. Result bytes are saved to storage, never returned here. No upload to printer and no physical action.',
+          'Accept an existing model UUID (JSON), or upload STL/STEP and JSON-encoded options (multipart). ' +
+          'Optional baseId creates a new version from a ready first-plate result UUID, including older versions. A missing file returns 404. A model, non-ready or appended result returns 409. Omit both baseId and parentId for an independent slice. Optional comment (single line, trimmed, 1–80 characters) is readable on the trusted LAN. Neither field can accompany parentId (400). Version numbers follow successful publication order. ' +
+          'Optional parentId is the root preview result UUID. Append the new slice as a separate plate to its 3MF plate set; successful append jobs and file metadata include the new plate number as plate (authenticated printing defaults to that saved plate when options.plate is omitted); the plate UUID stays stable and existing preview UUIDs stay valid. A child preview UUID returns 400 parent_slice_required with error.parentId set to the root preview UUID. Root must be ready and server-generated. Jobs append serially to the latest successful container; failed jobs leave it unchanged. Optional name is a 1–80 character display label saved with the job and result; older or unnamed slices show the model filename. queued → running → succeeded/failed. Poll GET /api/slices/{jobId}; only succeeded has resultFileId. Result bytes are saved to storage, never returned here. No upload to printer and no physical action.',
         request: {
           body: {
             content: {
@@ -461,6 +474,7 @@ export function createApp(services?: Services & { ready?: boolean }) {
                 example: {
                   fileId: exampleId,
                   name: '収納ケースのふた',
+                  comment: '初版',
                   options: {
                     layerHeight: 0.2,
                     infillDensity: 15,
@@ -477,14 +491,13 @@ export function createApp(services?: Services & { ready?: boolean }) {
       }),
       async (c) => {
         jobs.assertCapacity();
-        let modelId: string;
-        let options;
-        let name: string | undefined;
-        let parentId: string | undefined;
-        if (c.req.header('content-type')?.includes('multipart/form-data')) {
-          const body = SliceMultipart.parse(c.req.valid('form'));
-          name = body.name;
-          parentId = body.parentId;
+        const body = c.req.header('content-type')?.includes('multipart/form-data')
+          ? SliceMultipart.parse(c.req.valid('form'))
+          : SliceBody.parse(c.req.valid('json'));
+        const { name, parentId, baseId, comment } = body;
+        let modelId, options;
+        if ('file' in body) {
+          if (baseId) files.firstSlice(baseId);
           if (parentId) await jobs.validateParent(parentId);
           try {
             options = SliceOptionsSchema.parse(body.options ? JSON.parse(body.options) : {});
@@ -497,13 +510,13 @@ export function createApp(services?: Services & { ready?: boolean }) {
           }
           modelId = (await files.upload(body.file)).id;
         } else {
-          const body = SliceBody.parse(c.req.valid('json'));
           modelId = body.fileId;
           options = body.options;
-          name = body.name;
-          parentId = body.parentId;
         }
-        const job = await jobs.createWithParent(modelId, options, name, parentId);
+        const job = await jobs.createWithParent(modelId, options, name, parentId, {
+          baseId,
+          comment,
+        });
         c.header('Location', `/api/slices/${job.id}`);
         return c.json(job, 202);
       },

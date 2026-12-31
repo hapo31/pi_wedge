@@ -2,40 +2,42 @@
 
 OpenAPI 3.1 `/openapi.json` が機械可読の正本。Swagger `/docs` はローカル配信（CDN不要）。すべての `/api/*` は `Authorization: Bearer <API_TOKEN>`。UUID形式、Zod strictによる未知キー拒否、サイズ上限、エラーJSON `{error:{code,message}}`。認証トークンはクエリに渡さない。
 
-| Method / path                                      | 入力                                                                                          | 成功                       | 副作用                                                     |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------- | -------------------------- | ---------------------------------------------------------- |
-| GET /health                                        | なし                                                                                          | 200 生存確認               | なし、公開                                                 |
-| GET /api/ready                                     | Bearer                                                                                        | 200/503 DB/S3確認          | 読取のみ                                                   |
-| GET /api/profiles                                  | Bearer                                                                                        | 200 管理者設定プロファイル | なし                                                       |
-| POST /api/files                                    | multipart file(STL/STEP)                                                                      | 201 File UUID              | モデル保存                                                 |
-| GET /api/files/{uuid}                              | UUID                                                                                          | 200 メタデータ             | なし                                                       |
-| GET /api/files/{uuid}/download                     | UUID                                                                                          | 200 binary                 | 読取のみ                                                   |
-| POST /api/slices                                   | JSON fileId/name?/parentId?/options または multipart file/name?/parentId?/options(JSON文字列) | 202 Job + Location         | 保存・キューのみ、印刷しない                               |
-| GET /api/slices/{jobId}                            | UUID                                                                                          | 200 Job                    | なし                                                       |
-| GET /history                                       | なし                                                                                          | 200 履歴画面               | 認証なし、物理操作なし                                     |
-| GET /history/data                                  | q?（名前検索）、cursor?（結果UUID）                                                           | 200 最新24件・次ページUUID | readyスライスの限定情報のみ、物理操作なし                  |
-| GET /printers/status                               | なし                                                                                          | 200 印刷先名・状態         | 認証なし、Studioクラウド状態読取のみ                       |
-| GET /api/files/{uuid}/gcode                        | UUID                                                                                          | 200 text/plain             | G-code抽出のみ                                             |
-| GET /api/printer/status                            | Bearer、StudioでprinterId                                                                     | 200 プリンター/AMS状態     | 状態読取のみ、5秒以内のキャッシュ                          |
-| POST /api/printer/upload                           | JSON fileId                                                                                   | 200 転送結果               | プリンターのストレージへ書込、機構を動かさない             |
-| POST /api/printer/print                            | JSON fileId/options、Idempotency-Key(UUID)                                                    | 200 操作結果               | 機器動作・加熱・造形開始                                   |
-| POST /api/printer/stop                             | JSON {}、Idempotency-Key(UUID)                                                                | 200 停止操作結果           | 現在の印刷をキャンセル、終了動作が続くことがある           |
-| GET /api/printer/operations/{operationId}          | UUID                                                                                          | 200 操作の確定/不確定結果  | なし                                                       |
-| POST /api/printer/operations/{operationId}/resolve | outcome + inspectionNote                                                                      | 200 更新結果               | 実機を確認した管理者がunknownを解決、機器は動かさない      |
-| GET /preview/{uuid}                                | UUID                                                                                          | 302 正規URLへ              | トークン入力なし、物理操作なし                             |
-| GET /preview/{uuid}/{previewUuid}                  | プレートUUID、プレビューUUID                                                                  | 200 React shell            | トークン入力なし、物理操作なし                             |
-| GET /preview/{uuid}/data                           | UUID、previewId?                                                                              | 200 統計・表示名・印刷可否 | readyスライスだけ、物理操作なし                            |
-| GET /preview/{uuid}/gcode                          | UUID、previewId?                                                                              | 200 text/plain             | 選択したG-codeの抽出のみ                                   |
-| GET /preview/{uuid}/thumbnail                      | UUID、previewId?                                                                              | 200 SVG                    | 選択したG-codeの上面図、物理操作なし                       |
-| GET /preview/{uuid}/download                       | UUID                                                                                          | 200 binary                 | プレート集合の保存済み本体だけ                             |
-| GET /preview/{uuid}/external-storage               | readyスライスUUID                                                                             | 200 devices一覧            | USBの検出のみ、マウントなし                                |
-| POST /preview/{uuid}/external-storage              | UUID、Origin、JSON `{storageId}`                                                              | 200 filename/bytes         | 指定USBを必要時マウントし、最新のプレート集合3MFを書き込む |
-| GET /preview/{uuid}/printer                        | readyスライスUUID、previewId?、StudioでprinterId                                              | 200 プリンター/AMS状態     | 状態読取のみ、識別子や生テレメトリを返さない               |
-| POST /preview/{uuid}/print                         | UUID、previewId?、Origin、Idempotency-Key、空または印刷設定JSON                               | 200 操作結果               | 確認済みブラウザ操作、転送・加熱・造形開始                 |
-| GET /preview/{uuid}/print/{operationId}            | readyスライスUUID、previewId?、操作UUID                                                       | 200 操作結果               | 指定プレビューの記録の読取のみ                             |
-| POST /mcp                                          | MCP JSON-RPC、Bearer                                                                          | MCP初期化・用途案内        | 案内のみ。ファイル・API・プリンターへアクセスしない        |
+| Method / path                                      | 入力                                                                         | 成功                        | 副作用                                                     |
+| -------------------------------------------------- | ---------------------------------------------------------------------------- | --------------------------- | ---------------------------------------------------------- |
+| GET /health                                        | なし                                                                         | 200 生存確認                | なし、公開                                                 |
+| GET /api/ready                                     | Bearer                                                                       | 200/503 DB/S3確認           | 読取のみ                                                   |
+| GET /api/profiles                                  | Bearer                                                                       | 200 管理者設定プロファイル  | なし                                                       |
+| POST /api/files                                    | multipart file(STL/STEP)                                                     | 201 File UUID               | モデル保存                                                 |
+| GET /api/files/{uuid}                              | UUID                                                                         | 200 メタデータ              | なし                                                       |
+| GET /api/files/{uuid}/download                     | UUID                                                                         | 200 binary                  | 読取のみ                                                   |
+| POST /api/slices                                   | JSON fileId または multipart file、name?/options?/parentId?/baseId?/comment? | 202 Job + Location          | 保存・キューのみ、印刷しない                               |
+| GET /api/slices/{jobId}                            | UUID                                                                         | 200 Job                     | なし                                                       |
+| GET /history                                       | なし                                                                         | 200 履歴画面                | 認証なし、物理操作なし                                     |
+| GET /history/data                                  | q?（名前検索）、cursor?（結果UUID）                                          | 200 最新24件・次ページUUID  | readyスライスの限定情報のみ、物理操作なし                  |
+| GET /history/{uuid}/latest                         | 初版の結果UUID、resolve=json（任意）                                         | 302 正規URL または 200 UUID | 必要時のみプレートIDを割り当てる                           |
+| GET /history/{uuid}/versions                       | 初版の結果UUID                                                               | 200 版の配列                | LAN公開、SQLite読取のみ                                    |
+| GET /printers/status                               | なし                                                                         | 200 印刷先名・状態          | 認証なし、Studioクラウド状態読取のみ                       |
+| GET /api/files/{uuid}/gcode                        | UUID                                                                         | 200 text/plain              | G-code抽出のみ                                             |
+| GET /api/printer/status                            | Bearer、StudioでprinterId                                                    | 200 プリンター/AMS状態      | 状態読取のみ、5秒以内のキャッシュ                          |
+| POST /api/printer/upload                           | JSON fileId                                                                  | 200 転送結果                | プリンターのストレージへ書込、機構を動かさない             |
+| POST /api/printer/print                            | JSON fileId/options、Idempotency-Key(UUID)                                   | 200 操作結果                | 機器動作・加熱・造形開始                                   |
+| POST /api/printer/stop                             | JSON {}、Idempotency-Key(UUID)                                               | 200 停止操作結果            | 現在の印刷をキャンセル、終了動作が続くことがある           |
+| GET /api/printer/operations/{operationId}          | UUID                                                                         | 200 操作の確定/不確定結果   | なし                                                       |
+| POST /api/printer/operations/{operationId}/resolve | outcome + inspectionNote                                                     | 200 更新結果                | 実機を確認した管理者がunknownを解決、機器は動かさない      |
+| GET /preview/{uuid}                                | UUID                                                                         | 302 正規URLへ               | トークン入力なし、物理操作なし                             |
+| GET /preview/{uuid}/{previewUuid}                  | プレートUUID、プレビューUUID                                                 | 200 React shell             | トークン入力なし、物理操作なし                             |
+| GET /preview/{uuid}/data                           | UUID、previewId?                                                             | 200 統計・表示名・印刷可否  | readyスライスだけ、物理操作なし                            |
+| GET /preview/{uuid}/gcode                          | UUID、previewId?                                                             | 200 text/plain              | 選択したG-codeの抽出のみ                                   |
+| GET /preview/{uuid}/thumbnail                      | UUID、previewId?                                                             | 200 SVG                     | 選択したG-codeの上面図、物理操作なし                       |
+| GET /preview/{uuid}/download                       | UUID                                                                         | 200 binary                  | プレート集合の保存済み本体だけ                             |
+| GET /preview/{uuid}/external-storage               | readyスライスUUID                                                            | 200 devices一覧             | USBの検出のみ、マウントなし                                |
+| POST /preview/{uuid}/external-storage              | UUID、Origin、JSON `{storageId}`                                             | 200 filename/bytes          | 指定USBを必要時マウントし、最新のプレート集合3MFを書き込む |
+| GET /preview/{uuid}/printer                        | readyスライスUUID、previewId?、StudioでprinterId                             | 200 プリンター/AMS状態      | 状態読取のみ、識別子や生テレメトリを返さない               |
+| POST /preview/{uuid}/print                         | UUID、previewId?、Origin、Idempotency-Key、空または印刷設定JSON              | 200 操作結果                | 確認済みブラウザ操作、転送・加熱・造形開始                 |
+| GET /preview/{uuid}/print/{operationId}            | readyスライスUUID、previewId?、操作UUID                                      | 200 操作結果                | 指定プレビューの記録の読取のみ                             |
+| POST /mcp                                          | MCP JSON-RPC、Bearer                                                         | MCP初期化・用途案内         | 案内のみ。ファイル・API・プリンターへアクセスしない        |
 
-ブラウザ用 `/history`・`/history/data`・`/printers/status`・`/preview/*` は信頼するLAN内でトークン入力なし。履歴はreadyのスライス結果UUID、表示名、作成日時、形式、推定時間、フィラメント量に加え、割当済みのプレートUUID・プレビューUUID・枚数を新しい順に24件ずつ返す。任意の`q`は表示名と元モデルのファイル名を検索する。`cursor`には同じ検索条件で取得した前ページ最後の結果UUIDを指定する。詳細は[複数プレートのプレビュー](#複数プレートのプレビュー)を参照。モデル本体、スライス設定、API_TOKEN、プリンター情報は`/history/data`に出さない。プレビューは指定UUIDのreadyスライス結果と限定されたプリンター/AMS状態だけを公開する。印刷はOriginが要求URLのoriginと一致することを検証し、Originなし/不一致は403。本文は空、またはContent-Type application/jsonの`{printerId?, useAms, amsMapping?}`のみ。未知キー・不正な形式は400、1KiB超は413。ブラウザが自動送信するOriginとクライアント側で保持するIdempotency-Keyを使用する。CORSを許可せず、AI用API_TOKENをUI・URLへ渡さない。
+ブラウザ用 `/history`・`/history/*`・`/printers/status`・`/preview/*` は信頼するLAN内でトークン入力なし。履歴はreadyのスライス結果UUID、表示名、作成日時、形式、推定時間、フィラメント量に加え、割当済みのプレートUUID・プレビューUUID・枚数を新しい順に24件ずつ返す。任意の`q`は表示名と元モデルのファイル名を検索する。`cursor`には同じ検索条件で取得した前ページ最後の結果UUIDを指定する。詳細は[複数プレートのプレビュー](#複数プレートのプレビュー)を参照。モデル本体、スライス設定、API_TOKEN、プリンター情報は`/history/data`に出さない。プレビューは指定UUIDのreadyスライス結果と限定されたプリンター/AMS状態だけを公開する。印刷はOriginが要求URLのoriginと一致することを検証し、Originなし/不一致は403。本文は空、またはContent-Type application/jsonの`{printerId?, useAms, amsMapping?}`のみ。未知キー・不正な形式は400、1KiB超は413。ブラウザが自動送信するOriginとクライアント側で保持するIdempotency-Keyを使用する。CORSを許可せず、AI用API_TOKENをUI・URLへ渡さない。
 
 `SliceOptions.printerProfile`は`a1-mini-0.4`（既定、180mm）または`p2s-0.4`（256mm、255mmモデル対応）。`GET /api/profiles`は両方を返す。全プレートは同一機種を使用し、不一致の追加は409 `printer_profile_mismatch`。現在のLAN印刷はA1 mini向けで、P2S成果物のupload/printは同じ409で副作用前に拒否する。
 
@@ -145,7 +147,25 @@ dataの統計は、元モデルとスライス設定を持つサーバー生成�
 
 `GET /api/files/{uuid}/gcode?plate=N`はBearer認証を維持し、1〜100の番号を指定できる。番号省略時は最初に存在する枚、通常G-codeは1枚のみ。印刷APIの`options.plate`も1〜100を受け付け、転送前に実在を検証する。ブラウザ印刷本文は従来通りAMS設定のみで、選択プレビューをサーバーが保存済みファイルと番号へ解決する。印刷冪等キーの永続性と不明結果の再送禁止を維持する。
 
-履歴はSQLiteだけを読み、ストレージ本体を取得しない。同じプレート集合は先頭の結果だけを表示し、`parentId`を持つ追加結果は検索・ページ分割の前に除外する。名前・日時・統計は先頭の結果を使用し、検索もその表示名・元モデル名を対象とする。同じ元モデルから独立してスライスした結果はそれぞれ表示する。初回プレビューでIDを割り当て済みの項目には結果UUIDに加え`plateId`、先頭の`previewId`、集合全体の`plateCount`を返す。未初期化の項目は結果UUIDだけを返し、画面は従来の`/preview/{resultUUID}`へリンクする。本体の欠落やストレージ障害があっても、履歴にある他の結果を表示できる。公開範囲は名前・日時・形式・統計・UUID・枚数のみ。元モデル、スライス設定、認証トークンは返さない。
+## スライスの版管理
+
+`POST /api/slices` のリクエスト例。JSONの `fileId` は修正後のモデル、`baseId` は直接の派生元となる先頭プレートの結果UUID。multipartでは `fileId` を `file` に置き換え、`options` はJSON文字列にする。ジョブに `baseId` と `comment` を保存する。
+
+```json
+{
+  "fileId": "0198cdf0-b8f1-4de0-8d67-2d9e95ed019c",
+  "baseId": "db942ed5-7a3f-486d-b36a-86a926e578c2",
+  "name": "収納ケースのふた",
+  "comment": "穴径を変更"
+}
+```
+
+- `baseId` はreadyな先頭結果に限る。以前の版や既存の単独結果を指定できる。省略すると同一モデル・同名でも独立する。指定時は新しいプレート集合を作り、親の追加プレートは引き継がない。成功した順に初版を1として系列内で採番する。既存の親子関係は変更しない。
+- `comment` は初版から任意。前後空白を除いた1〜80文字の1行。**信頼するLAN内で認証なしに読める。** 追加プレートの `parentId` と `baseId` または `comment` の併用、不正なUUID・コメントは400。派生元ファイルの不存在は404、未準備、モデル、追加プレートの指定は409。multipartも保存前に検証する。
+- `GET /history/data` はSQLiteだけで系列ごとに1件を返す。`rootId` は初版、`id` は最後に成功した版の結果UUID。単独なら同じ値。最新版の先頭プレートの表示名・元モデル名を検索し、日時とUUIDの降順で24件ずつ返す。日時、形式、統計、カーソルも最新版を使用する。割当済みなら同じ版の `plateId`、先頭の `previewId`、全枚数 `plateCount` も返す。コメント、元モデルUUID、設定、トークンは含めない。
+- `GET /history/{rootId}/latest` は要求時点で版番号が最大の版を選び、先頭プレートの正規URLに302で移動する。単独ならその結果を使う。`?resolve=json` では同じ行き先を `{plateId,previewId}` で返す。
+- `GET /history/{rootId}/versions` は `{resultId,previousId,versionNo,comment}` の配列を版番号昇順で返す。初版の親と未指定コメントはnull。単独結果は空配列。プレートを初期化しない。両経路とも派生版UUIDは409。版が複数あるときのみ、`GET /preview/{uuid}/data` に表示中の `version: {rootId,resultId,versionNo}` が付く。追加プレートでも所属する版の先頭結果を指す。
+- 個別UUID、印刷、ダウンロード、USB書き込みは指定した版のまま。機種切替は独立した再スライス。プレート追加は指定した版にのみ反映する。[DB移行と確定処理](storage.md#スキーマの移行)を参照。
 
 ## 親プレビューへの追加スライス
 

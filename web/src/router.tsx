@@ -1,4 +1,5 @@
-import { createRootRoute, createRoute, createRouter, Link } from '@tanstack/react-router';
+import { createRootRoute, createRoute, createRouter, Link, redirect } from '@tanstack/react-router';
+import { getLatest } from './preview-queries.js';
 import { App } from './App.js';
 import { History } from './History.js';
 import { PreviewScreen } from './PreviewScreen.js';
@@ -33,6 +34,17 @@ const historyRoute = createRoute({
   validateSearch: validateHistorySearch,
   remountDeps: ({ search }) => search.q ?? '',
   component: History,
+});
+const latestRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/history/$rootId/latest',
+  beforeLoad: async ({ params, abortController }) => {
+    validateSelection(params.rootId);
+    const target = await getLatest(params.rootId, abortController.signal);
+    abortController.signal.throwIfAborted();
+    validateSelection(target.plateId, target.previewId);
+    throw redirect({ to: '/preview/$plateId/$previewId', params: target, replace: true });
+  },
 });
 const previewRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -85,6 +97,7 @@ const selectedPreviewRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   historyRoute,
+  latestRoute,
   previewRoute.addChildren([previewIndexRoute, selectedPreviewRoute]),
 ]);
 

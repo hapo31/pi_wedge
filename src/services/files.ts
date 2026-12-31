@@ -138,6 +138,17 @@ export class FileService {
     if (f.state !== 'ready') throw new AppError('file_not_ready', 'File is not ready', 409);
     return f;
   }
+  firstSlice(id: string) {
+    const file = this.ready(id);
+    if (
+      !file.sourceModelId ||
+      file.parentId ||
+      (file.plate ?? 1) !== 1 ||
+      (file.format !== 'gcode' && file.format !== 'gcode.3mf')
+    )
+      throw new AppError('first_slice_required', 'Use a ready first-plate slice result UUID', 409);
+    return file;
+  }
   async upload(file: File) {
     if (file.size === 0) throw new AppError('invalid_file', 'Empty upload', 400);
     if (file.size > this.maxUpload)
@@ -178,7 +189,7 @@ export class FileService {
     result: SliceResult,
     displayName?: string,
     parentId?: string,
-    publication: 'immediate' | 'deferred' = 'immediate',
+    comment?: string,
   ) {
     const { path, format, plate } = result;
     const size = (await stat(path)).size;
@@ -189,6 +200,7 @@ export class FileService {
         id,
         name: `${id}.${format}`,
         displayName,
+        comment,
         parentId,
         plate,
         format,
@@ -200,7 +212,7 @@ export class FileService {
         filamentMillimeters: result.filamentMillimeters,
       },
       createReadStream(path),
-      publication,
+      'deferred',
     );
   }
   private async persist(
@@ -266,6 +278,11 @@ export class FileService {
   }
   async recover() {
     for (const file of this.repository.all('file').filter((f) => f.state === 'staging')) {
+      // Only a job transaction can publish a slice, even if its put completed.
+      if (file.sourceModelId) {
+        await this.abandon(file.id);
+        continue;
+      }
       const head = await this.storage.head(file.id);
       if (head?.size === file.size) {
         file.state = 'ready';

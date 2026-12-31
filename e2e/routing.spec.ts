@@ -295,12 +295,16 @@ test.describe('classic browser scrollbars', () => {
 });
 
 test('opens history and canonical preview links in the same document', async ({ page }) => {
+  await page.route(`**/history/${first.id}/latest?resolve=json`, (route) =>
+    route.fulfill({ json: { plateId, previewId: first.id } }),
+  );
   await page.route('**/history/data*', (route) =>
     route.fulfill({
       json: {
         items: [
           {
             id: first.id,
+            rootId: first.id,
             plateId,
             previewId: first.id,
             plateCount: 2,
@@ -368,12 +372,16 @@ test('normalizes legacy history and plate ID links without restoring obsolete pr
       route.fulfill({ status: 302, headers: { location: canonical } }),
     );
   }
+  await page.route(`**/history/${first.id}/latest?resolve=json`, (route) =>
+    route.fulfill({ json: { plateId, previewId: first.id } }),
+  );
   await page.route('**/history/data*', (route) =>
     route.fulfill({
       json: {
         items: [
           {
             id: first.id,
+            rootId: first.id,
             name: 'legacy.stl',
             createdAt: '2026-10-21T04:00:00.000Z',
             format: 'gcode.3mf',
@@ -423,7 +431,7 @@ test('normalizes legacy history and plate ID links without restoring obsolete pr
   await expect(page.getByRole('button', { name: '印刷', exact: true })).toHaveCount(0);
   await page.getByRole('link', { name: '履歴', exact: true }).click();
   const legacy = page.getByRole('link', { name: /legacy.stl/ });
-  await expect(legacy).toHaveAttribute('href', `/preview/${first.id}`);
+  await expect(legacy).toHaveAttribute('href', `/history/${first.id}/latest`);
   await legacy.click();
   await expect(page).toHaveURL(canonical);
   await ready(page);

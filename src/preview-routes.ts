@@ -23,6 +23,8 @@ import {
   PrinterProfileSchema,
   Uuid,
   HistoryResponseSchema,
+  VersionSchema,
+  PreviewVersionSchema,
   SliceNameSchema,
 } from './domain/schemas.js';
 import type { PreviewService } from './services/preview.js';
@@ -57,7 +59,7 @@ export function registerPreviewRoutes(
       throw new AppError('dependency_unavailable', 'Restore storage and restart the server', 503);
     await next();
   });
-  app.use('/history/data', async (c, next) => {
+  app.use('/history/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
     if (services.ready === false)
       throw new AppError('dependency_unavailable', 'Restore storage and restart the server', 503);
@@ -94,7 +96,7 @@ export function registerPreviewRoutes(
       security: [],
       summary: 'List ready slices on the trusted LAN',
       description:
-        'Public on the trusted LAN. Reads SQLite only and returns up to 24 ready slice summaries in newest-first order. Only the first plate of each plate set is listed; appended results are excluded before search and pagination. Plate IDs/counts are included after first preview access; otherwise use the result UUID URL. Optional q searches display names and source model filenames of listed results; cursor is the last result UUID from the previous page. No model bodies, settings, tokens, printer state or physical side effects.',
+        'Public on the trusted LAN. Reads SQLite only and returns up to 24 ready slice summaries in newest-first order. Only the first plate of each plate set is listed; appended results are excluded before search and pagination. Each series appears once. id, search, order and cursor use the latest successful result. Use rootId with /history/{uuid}/latest to resolve it again on navigation. Plate IDs/counts are included after first preview access. Comments are omitted. Optional q searches display names and source model filenames of listed results; cursor is the last result UUID from the previous page. No model bodies, settings, tokens, printer state or physical side effects.',
       request: {
         query: z.object({ cursor: Uuid.optional(), q: SliceNameSchema.optional() }).strict(),
       },
@@ -115,12 +117,60 @@ export function registerPreviewRoutes(
   app.openapi(
     createRoute({
       method: 'get',
+      path: '/history/{uuid}/latest',
+      operationId: 'openLatestSliceVersion',
+      security: [],
+      summary: 'Open the latest successful slice from its initial result UUID',
+      description:
+        'Trusted LAN. Resolves the first plate at request time. Optional resolve=json returns the canonical IDs instead of redirecting. No printing or new slice.',
+      request: { params, query: z.object({ resolve: z.literal('json').optional() }).strict() },
+      responses: {
+        302: { description: 'Canonical /preview/{plateId}/{previewId} URL' },
+        200: {
+          description: 'Canonical preview identifiers',
+          content: { 'application/json': { schema: z.object({ plateId: Uuid, previewId: Uuid }) } },
+        },
+        ...errors,
+      },
+    }),
+    async (c) => {
+      const target = await preview.latest(c.req.valid('param').uuid);
+      if (c.req.valid('query').resolve) return c.json(target, 200);
+      return c.redirect(`/preview/${target.plateId}/${target.previewId}`, 302);
+    },
+  );
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/history/{uuid}/versions',
+      operationId: 'listSliceVersions',
+      security: [],
+      summary: 'Read a version tree by initial result UUID',
+      description:
+        'Public on the trusted LAN, including comments. Ordered by successful publication, newest last. Empty for standalone results. SQLite only. No plate initialization or physical action.',
+      request: { params, query: z.object({}).strict() },
+      responses: {
+        200: {
+          description: 'Versions with direct parents',
+          content: { 'application/json': { schema: z.array(VersionSchema) } },
+        },
+        400: errors[400],
+        404: errors[404],
+        409: errors[409],
+        503: errors[503],
+      },
+    }),
+    (c) => c.json(preview.versions(c.req.valid('param').uuid), 200),
+  );
+  app.openapi(
+    createRoute({
+      method: 'get',
       path: '/preview/{uuid}/data',
       operationId: 'getBrowserPreviewData',
       security: [],
       summary: 'Load a LAN preview without token entry',
       description:
-        'Public on the trusted LAN. Returns ready slice metadata, chosen display name or original model filename, and Studio printer choices (id, name and profile). Only matching print targets include supply options. Switching profiles requires a new slice. Reuses saved statistics when they describe the selected server-generated plate, including null statistics; otherwise inspects the selected G-code within the preview size limit. Initial UUID assignment may read the archive directory. Metadata success does not guarantee that the G-code body is available or within the preview limit; body requests still read and validate it. Does not expose the model body or API token. No physical printer action.',
+        'Public on the trusted LAN. Returns the selected version identifiers and number for multi-version sets, ready slice metadata, chosen display name or original model filename, and Studio printer choices (id, name and profile). Only matching print targets include supply options. Switching profiles requires a new slice. Reuses saved statistics when they describe the selected server-generated plate, including null statistics; otherwise inspects the selected G-code within the preview size limit. Initial UUID assignment may read the archive directory. Metadata success does not guarantee that the G-code body is available or within the preview limit; body requests still read and validate it. Does not expose the model body or API token. No physical printer action.',
       request: { params, query: PreviewSelectionQuery },
       responses: {
         200: {
@@ -150,6 +200,7 @@ export function registerPreviewRoutes(
                   previewId: Uuid,
                   plate: z.number().int(),
                   plates: z.array(PreviewPlateSchema),
+                  version: PreviewVersionSchema.optional(),
                 })
                 .openapi('BrowserPreviewData'),
             },

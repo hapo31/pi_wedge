@@ -1,5 +1,5 @@
 import type { PrinterProfile } from '../../src/domain/printers.js';
-import type { PrintTarget } from '../../src/domain/schemas.js';
+import type { PreviewVersion, PrintTarget } from '../../src/domain/schemas.js';
 
 export type Metadata = {
   id: string;
@@ -17,6 +17,7 @@ export type Operation = {
 };
 export type PrinterChoice = Pick<PrintTarget, 'id' | 'name' | 'profile'>;
 export type PreviewData = {
+  version?: PreviewVersion;
   file: Metadata;
   displayName: string;
   printerEnabled: boolean;
@@ -29,6 +30,7 @@ export type PreviewData = {
   plates: { id: string; plate: number }[];
 };
 export type HistoryItem = {
+  rootId: string;
   id: string;
   plateId?: string;
   previewId?: string;

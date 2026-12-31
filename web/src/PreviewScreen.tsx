@@ -9,6 +9,7 @@ import { fetchPreview, errorMessage } from './api.js';
 import { previewDataOptions, previewTextOptions } from './query-options.js';
 import { usePreviewLayout } from './App.js';
 import { ExternalStoragePanel } from './ExternalStoragePanel.js';
+import { VersionPicker } from './VersionPicker.js';
 import { StudioPrintPanel } from './StudioPrintPanel.js';
 function duration(seconds: number | null) {
   if (seconds === null) return '未取得';
@@ -194,6 +195,14 @@ export function PreviewScreen() {
       >
         <h2>{displayName || (loading ? '読み込み中…' : '—')}</h2>
         {file && <span className="format-tag">{file.format.toUpperCase()}</span>}
+        {data?.version && (
+          <VersionPicker
+            rootId={data.version.rootId}
+            currentId={data.version.resultId}
+            versionNo={data.version.versionNo}
+            disabled={writing || reslicing || printing}
+          />
+        )}
         <div className="stats">
           <div>
             <span>推定時間</span>

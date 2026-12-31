@@ -25,34 +25,9 @@ export interface Services {
 }
 export async function bootstrap(config: Config) {
   const targets = await studioPrinters(config);
-  const repository = new Repository(resolve(config.DATA_DIR, 'metadata.sqlite'));
-  repository.db.exec(
-    'CREATE TABLE IF NOT EXISTS server_owner (singleton INTEGER PRIMARY KEY CHECK(singleton=1), pid INTEGER NOT NULL)',
-  );
-  repository.db.exec('BEGIN IMMEDIATE');
-  try {
-    const owner = repository.db.prepare('SELECT pid FROM server_owner WHERE singleton=1').get() as
-      { pid: number } | undefined;
-    if (owner) {
-      let alive = true;
-      try {
-        process.kill(owner.pid, 0);
-      } catch (e) {
-        alive = (e as NodeJS.ErrnoException).code !== 'ESRCH';
-      }
-      if (alive) throw new Error('DATA_DIR is already owned by another server process');
-    }
-    repository.db
-      .prepare(
-        'INSERT INTO server_owner(singleton,pid) VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET pid=excluded.pid',
-      )
-      .run(process.pid);
-    repository.db.exec('COMMIT');
-  } catch (error) {
-    repository.db.exec('ROLLBACK');
-    repository.close();
-    throw error;
-  }
+  const repository = new Repository(resolve(config.DATA_DIR, 'metadata.sqlite'), {
+    claimServer: true,
+  });
   const storage =
     config.STORAGE_BACKEND === 's3'
       ? new S3Storage(config)

@@ -41,6 +41,31 @@ export const SliceNameSchema = z
       ),
     'Control characters are not allowed',
   );
+export const VersionCommentSchema = z
+  .string()
+  .regex(/^[^\r\n\u0085\u2028\u2029]*$/)
+  .pipe(SliceNameSchema)
+  .openapi({
+    minLength: 1,
+    maxLength: 80,
+    description: 'Single line, trimmed. Visible on the trusted LAN.',
+    example: '穴径を変更',
+  });
+export const VersionSchema = z
+  .object({
+    resultId: Uuid,
+    previousId: Uuid.nullable(),
+    versionNo: z.number().int().positive(),
+    comment: VersionCommentSchema.nullable(),
+  })
+  .openapi('SliceVersion');
+export type SliceVersion = z.infer<typeof VersionSchema>;
+export const PreviewVersionSchema = z.object({
+  rootId: Uuid,
+  resultId: Uuid,
+  versionNo: z.number().int().positive(),
+});
+export type PreviewVersion = z.infer<typeof PreviewVersionSchema>;
 export const SliceOptionsSchema = z
   .object({
     printerProfile: PrinterProfileSchema.default('a1-mini-0.4'),
@@ -76,6 +101,7 @@ export const FileSchema = z
     id: Uuid,
     name: z.string(),
     displayName: SliceNameSchema.optional(),
+    comment: VersionCommentSchema.optional(),
     format: z.enum(['stl', 'step', 'gcode', 'gcode.3mf']),
     size: z.number().int().nonnegative(),
     createdAt: z.string().datetime(),
@@ -95,6 +121,8 @@ export const JobSchema = z
   .object({
     id: Uuid,
     modelId: Uuid,
+    baseId: Uuid.optional(),
+    comment: VersionCommentSchema.optional(),
     parentId: Uuid.optional(),
     plate: PlateNumber.optional(),
     plateId: Uuid.optional(),
@@ -111,6 +139,7 @@ export const JobSchema = z
 export type SliceJob = z.infer<typeof JobSchema>;
 export const HistoryItemSchema = z
   .object({
+    rootId: Uuid,
     id: Uuid,
     plateId: Uuid.optional(),
     previewId: Uuid.optional(),

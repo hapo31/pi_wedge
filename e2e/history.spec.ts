@@ -13,6 +13,7 @@ test('shows ready slices and opens the selected preview without token input', as
             : [
                 {
                   id,
+                  rootId: id,
                   plateId: id,
                   previewId: id,
                   plateCount: 2,
@@ -31,8 +32,9 @@ test('shows ready slices and opens the selected preview without token input', as
   await expect(page.getByRole('heading', { name: 'スライス履歴' })).toBeVisible();
   await expect(page.getByRole('link', { name: /収納ケースのふた/ })).toHaveAttribute(
     'href',
-    `/preview/${id}/${id}`,
+    `/history/${id}/latest`,
   );
+  await expect(page.getByRole('button', { name: 'バージョン' })).toHaveCount(0);
   await expect(page.getByText('42分')).toBeVisible();
   await expect(page.getByText('12.4 g')).toBeVisible();
   await expect(page.getByLabel('APIトークン')).toHaveCount(0);

@@ -171,13 +171,15 @@ input:focus-visible {
 .history-list {
   border-top: 1px solid #26313e;
 }
+.history-entry {
+  border-bottom: 1px solid #26313e;
+}
 .history-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 170px 95px 95px 20px;
   align-items: center;
   gap: 14px;
   min-height: 72px;
-  border-bottom: 1px solid #26313e;
   color: #a3b3c2;
   font-size: 13px;
 }
@@ -202,18 +204,18 @@ input:focus-visible {
     font-size: 23px;
   }
   .history-row {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
     gap: 5px 14px;
     padding: 16px 0;
   }
   .history-name {
-    grid-column: 1 / 4;
+    grid-column: 1 / -1;
   }
   .history-row time {
     grid-column: 1;
   }
   .history-arrow {
-    grid-column: 3;
+    grid-column: 4;
     grid-row: 2;
   }
 }
@@ -795,4 +797,135 @@ input[type='range'] {
 }
 .export-message {
   overflow-wrap: anywhere;
+}
+
+.history-entry .version-picker {
+  margin: -5px 0 14px;
+}
+.version-picker {
+  min-width: 0;
+  font-size: 13px;
+}
+.version-picker button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 7px 11px;
+  color: #b9cadb;
+  background: #182535;
+  border: 1px solid #344657;
+  border-radius: 6px;
+}
+.version-picker button:hover,
+.version-picker button[aria-expanded='true'] {
+  color: #4bd5bc;
+  border-color: #366c70;
+}
+.version-panel {
+  margin-top: 6px;
+  border: 1px solid #304255;
+  border-radius: 8px;
+  background: #101c29;
+  max-height: min(45vh, 380px);
+  overflow: auto;
+}
+.version-panel p {
+  margin: 12px;
+}
+.version-tree {
+  list-style: none;
+  padding: 6px;
+  margin: 0;
+}
+.version-tree a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 6px;
+  outline-offset: -2px;
+  border-radius: 5px;
+}
+.version-tree a:hover {
+  background: #1a2a3b;
+}
+.version-tree a[aria-current] {
+  background: #1a3340;
+}
+.version-tree strong {
+  font-variant-numeric: tabular-nums;
+  color: #afc5db;
+}
+.version-comment {
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+  min-width: 5em;
+  flex: 1;
+}
+.version-comment small {
+  display: block;
+  color: #93aac0;
+}
+.latest-label {
+  background: #143c3c;
+  color: #64e0c8;
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.version-graph {
+  display: flex;
+  align-self: stretch;
+  color: #5e9ab0;
+}
+.version-graph i {
+  width: 16px;
+  position: relative;
+}
+.version-graph i::before,
+.version-graph .fork::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 7px;
+  border-left: 2px solid;
+}
+.version-graph span {
+  position: relative;
+  background: repeating-linear-gradient(
+    to right,
+    transparent 0 7px,
+    currentColor 7px 9px,
+    transparent 9px 16px
+  );
+}
+.version-graph .fork::after {
+  left: calc(100% - 9px);
+  top: 0;
+  bottom: 50%;
+  width: 16px;
+  border-bottom: 2px solid;
+  border-bottom-left-radius: 10px;
+}
+.version-graph .node:not(.incoming)::before {
+  top: 50%;
+}
+.version-graph .node:not(.outgoing)::before {
+  bottom: 50%;
+}
+.version-graph .node::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: calc(50% - 5px);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #101c29;
+  border: 2px solid #7ab4cc;
+  box-sizing: border-box;
+}
+.version-tree a[aria-current] .node::after {
+  background: #4bd5bc;
+  border-color: #4bd5bc;
 }

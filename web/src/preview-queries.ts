@@ -1,6 +1,6 @@
 import { fetchPreview, readLimitedText } from './api.js';
 import type { HistoryPage, PreviewData, PrinterStatus } from './api.js';
-import type { PrinterIndicators } from '../../src/domain/schemas.js';
+import type { PrinterIndicators, SliceVersion } from '../../src/domain/schemas.js';
 
 // Transport only. Query owns requests/signals; Router loaders lease metadata.
 // Keep GET-only preview_busy retries and the 32 MiB decompressed text limit.
@@ -71,4 +71,14 @@ export async function getHistoryPage(query: string, cursor: string | null, signa
   const page = (await response.json()) as HistoryPage;
   signal.throwIfAborted();
   return page;
+}
+
+export async function getVersions(rootId: string, signal: AbortSignal) {
+  const response = await fetchPreview(`/history/${rootId}/versions`, { signal });
+  return (await response.json()) as SliceVersion[];
+}
+
+export async function getLatest(rootId: string, signal: AbortSignal) {
+  const response = await fetchPreview(`/history/${rootId}/latest?resolve=json`, { signal });
+  return (await response.json()) as { plateId: string; previewId: string };
 }

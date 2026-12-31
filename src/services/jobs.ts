@@ -72,12 +72,21 @@ export class JobService {
       throw new AppError('plate_limit', 'Plate limit reached', 409);
     return group;
   }
-  async createWithParent(modelId: string, options: SliceOptions, name?: string, parentId?: string) {
+  async createWithParent(
+    modelId: string,
+    options: SliceOptions,
+    name?: string,
+    parentId?: string,
+    version: Pick<SliceJob, 'baseId' | 'comment'> = {},
+  ) {
+    if (parentId && (version.baseId || version.comment))
+      throw new AppError('invalid_request', 'Plate appends do not create versions', 400);
+    if (version.baseId) this.files.firstSlice(version.baseId);
     if (parentId) {
       const group = await this.validateParent(parentId);
       this.assertPrinterProfile(group.fileId, options);
     }
-    return this.enqueue({ modelId, options, name, parentId });
+    return this.enqueue({ modelId, options, name, parentId, ...version });
   }
   private assertPrinterProfile(fileId: string, options: SliceOptions) {
     const parent = this.files.ready(fileId);
@@ -138,7 +147,10 @@ export class JobService {
     return this.enqueue({ ...input, reslice }, reservedResultId);
   }
   private enqueue(
-    input: Pick<StoredJob, 'modelId' | 'options' | 'name' | 'parentId' | 'reslice'>,
+    input: Pick<
+      StoredJob,
+      'modelId' | 'options' | 'name' | 'parentId' | 'reslice' | 'baseId' | 'comment'
+    >,
     reservedResultId = randomUUID(),
   ): SliceJob {
     this.assertCapacity();
@@ -231,7 +243,6 @@ export class JobService {
           result,
           input.name,
           artifacts[0]?.id,
-          'deferred',
         ),
       );
       // Keep only the latest container between plates, including on bounded tmpfs.
@@ -307,17 +318,20 @@ export class JobService {
         result,
         job.name,
         job.parentId,
+        job.comment,
       );
-      job.resultFileId = artifact.id;
-      job.state = 'succeeded';
-      if (job.parentId) {
-        this.files.repository.transaction(() => {
-          const group = this.files.repository.plateSetForFile(job.parentId!)!;
+      const repository = this.files.repository;
+      repository.transaction(() => {
+        if (job.baseId)
+          repository.appendVersion(this.files.firstSlice(job.baseId), artifact.id, job.comment);
+        repository.save('file', { ...artifact, state: 'ready' });
+        if (job.parentId) {
+          const group = repository.plateSetForFile(job.parentId)!;
           if (group.fileId !== parentFileId)
             throw new AppError('parent_changed', 'Parent changed during slicing', 409);
           group.fileId = artifact.id;
-          this.files.repository.save('plateSet', group);
-          this.files.repository.insert('platePreview', {
+          repository.save('plateSet', group);
+          repository.insert('platePreview', {
             id: artifact.id,
             plateId: group.id,
             fileId: artifact.id,
@@ -326,10 +340,12 @@ export class JobService {
           });
           job.plateId = group.id;
           job.plate = result.plate!;
-          job.finishedAt = new Date().toISOString();
-          this.files.repository.save('job', job);
-        });
-      }
+        }
+        job.resultFileId = artifact.id;
+        job.state = 'succeeded';
+        job.finishedAt = new Date().toISOString();
+        repository.save('job', job);
+      });
     } catch (error) {
       job.state = 'failed';
       job.resultFileId = null;
@@ -349,8 +365,8 @@ export class JobService {
         await this.files.abandon(resultId).catch((e) => logError('job_cleanup', id, e));
     } finally {
       try {
-        // A successful append or rebuild already committed the job with the plate set.
-        if (!job.plateId) {
+        // Successful jobs are already committed with their results.
+        if (job.state === 'failed') {
           job.finishedAt = new Date().toISOString();
           this.files.repository.save('job', job);
         }

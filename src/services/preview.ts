@@ -103,6 +103,7 @@ export class PreviewService {
         ...stats,
       },
       printerProfile: file.sliceOptions?.printerProfile ?? 'a1-mini-0.4',
+      version: this.files.repository.version(group.rootFileId),
       plateId: group.id,
       previewId: selected.id,
       plate: selected.plate,
@@ -130,6 +131,21 @@ export class PreviewService {
     PlateNumber.parse(plate);
     if (!plates.includes(plate)) throw new AppError('plate_not_found', 'Plate does not exist', 404);
   }
+  async latest(rootId: string) {
+    this.files.firstSlice(rootId);
+    const id = this.files.repository.latest(rootId);
+    if (!id) throw new AppError('root_required', 'Use the initial result UUID', 409);
+    const { group, selected } = await this.selection(id);
+    return { plateId: group.id, previewId: selected.id };
+  }
+  versions(rootId: string) {
+    this.files.firstSlice(rootId);
+    const version = this.files.repository.version(rootId);
+    if (!version) return [];
+    if (version.rootId !== rootId)
+      throw new AppError('root_required', 'Use the initial result UUID', 409);
+    return this.files.repository.versions(rootId);
+  }
   history(cursor?: string, query?: string) {
     let before: { id: string; createdAt: string } | undefined;
     if (cursor) {
@@ -147,6 +163,7 @@ export class PreviewService {
       const previews = group ? repository.previews(group.id) : [];
       const selected = preview ?? previews[0];
       items.push({
+        rootId: file.rootId,
         id: file.id,
         ...(group && selected
           ? { plateId: group.id, previewId: selected.id, plateCount: previews.length }
