@@ -1,5 +1,8 @@
 import { test, expect } from '@playwright/test';
-import { GCODE } from '../tests/helpers.js';
+import { serve } from '@hono/node-server';
+import { once } from 'node:events';
+import { SliceOptionsSchema } from '../src/domain/schemas.js';
+import { GCODE, MODEL, setup } from '../tests/helpers.js';
 const id = '0198cdf0-b8f1-4de0-8d67-2d9e95ed019c';
 test('renders all layers above 250,000 lines, including a layer above 20,000 commands', async ({
   page,
@@ -156,4 +159,42 @@ test('switches from A1 mini to a P2S reslice and shows the larger build volume',
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(slices).toBe(1);
   expect(prints).toBe(0);
+});
+
+test('keeps all plates and the selected position after switching printer models', async ({
+  page,
+}) => {
+  // Exercise the real preview routes and redirect with an isolated queue and fake slicer.
+  const c = await setup();
+  const server = serve({ fetch: c.app.fetch, hostname: '127.0.0.1', port: 0 });
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing test server address');
+    const model = await c.files.upload(new File([MODEL], 'model.stl'));
+    const options = SliceOptionsSchema.parse({});
+    const first = c.jobs.create(model.id, options, 'Part 1');
+    await c.jobs.idle();
+    const root = c.jobs.get(first.id).resultFileId!;
+    for (const plate of [2, 3, 4])
+      await c.jobs.createWithParent(model.id, options, `Part ${plate}`, root);
+    await c.jobs.idle();
+    await page.route('**/external-storage', (route) => route.fulfill({ json: { devices: [] } }));
+    await page.goto(`http://127.0.0.1:${address.port}/preview/${root}`);
+    const plates = page.getByRole('navigation', { name: 'プレート' }).getByRole('button');
+    const picker = page.getByLabel('プリンター', { exact: true });
+    await plates.nth(1).click();
+    await expect(page.getByRole('heading', { name: 'Part 2' })).toBeVisible();
+    await picker.selectOption('p2s-0.4');
+    await expect(picker).toHaveValue('p2s-0.4');
+    await expect(plates).toHaveCount(4);
+    await expect(plates.nth(1)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('heading', { name: 'Part 2' })).toBeVisible();
+    await plates.nth(3).click();
+    await expect(page.getByRole('heading', { name: 'Part 4' })).toBeVisible();
+    await expect(picker).toHaveValue('p2s-0.4');
+  } finally {
+    server.close();
+    await c.close();
+  }
 });

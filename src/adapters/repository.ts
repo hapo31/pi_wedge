@@ -9,11 +9,15 @@ import type {
   SliceJob,
   StopPrintOperation,
 } from '../domain/schemas.js';
+export type StoredJob = SliceJob & {
+  reservedResultId: string;
+  reslice?: { sourceFileId: string; resultId: string }[];
+};
 type Records = {
   file: FileMetadata;
   plateSet: PlateSet;
   platePreview: PlatePreview;
-  job: SliceJob & { reservedResultId: string };
+  job: StoredJob;
   operation: PrintOperation;
   stopOperation: StopPrintOperation;
 };

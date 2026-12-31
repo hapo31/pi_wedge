@@ -104,6 +104,8 @@ export function errorMessage(error: unknown) {
         return '書き込みには .gcode.3mf が必要です。';
       case 'plate_not_found':
         return 'プレートが見つかりません。URLを確認してください。';
+      case 'plate_source_missing':
+        return '元モデルや設定を特定できないプレートがあるため、機種を変更できません。';
       case 'printer_status_unavailable':
         return 'AMSの状態を取得できません。接続を確認して更新してください。';
       case 'ams_slot_unavailable':

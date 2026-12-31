@@ -135,6 +135,10 @@ Swaggerの開始API説明は、AIエージェントがモデル、フィラメ�
 
 `/preview/{plateUUID}/{previewUUID}`が選択状態を表す正規URL。`GET /preview/{plateUUID}`は1枚目へ302でリダイレクトする。旧結果UUIDも同じ入口で解決する。UUID割当はSQLiteに永続化される。
 
+`POST /preview/{uuid}/slices?previewId={previewUUID}`は同一OriginのJSON本文`{"printerProfile":"p2s-0.4"}`を受け取り、202でジョブを返す。受付時点のプレートを順に1ジョブで再スライスし、各枚の元モデル・表示名・設定を引き継いで機種だけを変える。複数枚では各枚に対応する保存済みのスライス結果が必要で、単一の3MFから複数枚を読み取っただけの集合など、元モデルや設定を特定できない場合は409 `plate_source_missing`を返す。
+
+`GET /preview/{uuid}/slices/{jobId}`にはPOSTと同じ`previewId`を指定する。成功時の`resultFileId`は新しい集合で選択中の枚に対応し、`/preview/{resultFileId}`からその枚へ移動できる。各枚の成果物は全枚の保存が完了するまでstagingに置き、集合・プレビュー・ready状態・ジョブ成功を同じトランザクションで確定する。失敗や実行中断時は新しい成果物を破棄し、元の集合を維持する。プリンターへの転送・印刷は行わない。
+
 `GET /preview/{uuid}/data`は`plateId`、`previewId`、`plate`（1〜100）、`plates: [{id, plate}]`、選択枚の統計、限定ファイル情報、表示名、印刷設定有無を返す。data/gcode/thumbnailおよびPOST printは任意の`previewId`クエリで枚を選ぶ（省略時は先頭）。所属しないUUIDは404、形式/未知クエリキーは400。`GET /preview/{uuid}/thumbnail`は容量制限付きG-codeの上面図SVGで、最大4096描線。1000行ごとに処理を譲り、要求の中断を確認する。抽出からSVG生成完了までプレビューの同時処理数2に数え、超過は503 `preview_busy`。ブラウザはGETのこのエラーだけを最大30回（待機合計28.75秒）再取得し、プレート切替時に待機も中断する。POSTやその他のエラーを自動再送しない。読取でプリンターは操作しない。
 
 dataの統計は、元モデルとスライス設定を持つサーバー生成結果の`plate`（未指定時は1）が選択枚の`sourcePlate`と一致するとき、保存済みの値を返す。nullも保存済みの未知値として保持する。それ以外は従来どおり対象G-codeを容量制限内で解析する。初回UUID割当時は本体の目次を読む場合があるが、割当後の保存統計はSQLiteだけで取得する。dataの成功は本文の利用可能性を保証せず、gcode・thumbnailの取得では引き続きストレージ・容量・ZIP構造・G-codeを検証する。詳細は[プレビュー仕様](preview.md)を参照。

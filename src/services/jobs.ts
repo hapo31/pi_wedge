@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, writeFile, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type {
   Slicer,
@@ -8,8 +8,10 @@ import type {
   ParentPlateInput,
   JobWorkspace,
 } from '../domain/contracts.js';
-import type { SliceOptions, SliceJob } from '../domain/schemas.js';
-import { Uuid } from '../domain/schemas.js';
+import type { FileMetadata, PlatePreview, SliceOptions, SliceJob } from '../domain/schemas.js';
+import { JobSchema, Uuid } from '../domain/schemas.js';
+import type { PrinterProfile } from '../domain/printers.js';
+import type { StoredJob } from '../adapters/repository.js';
 import { AppError, safeError, logError } from '../domain/errors.js';
 import { CommandError } from '../adapters/command.js';
 import { PreviewService } from './preview.js';
@@ -30,9 +32,7 @@ export class JobService {
   get(id: string): SliceJob {
     const job = this.files.repository.get('job', Uuid.parse(id));
     if (!job) throw new AppError('job_not_found', 'Slice job UUID does not exist', 404);
-    const publicJob = { ...job };
-    delete (publicJob as Partial<typeof job>).reservedResultId;
-    return publicJob;
+    return JobSchema.parse(job);
   }
   assertCapacity() {
     if (this.stopping) throw new AppError('shutting_down', 'Server is stopping', 503);
@@ -77,7 +77,7 @@ export class JobService {
       const group = await this.validateParent(parentId);
       this.assertPrinterProfile(group.fileId, options);
     }
-    return this.enqueue(modelId, options, name, parentId);
+    return this.enqueue({ modelId, options, name, parentId });
   }
   private assertPrinterProfile(fileId: string, options: SliceOptions) {
     const parent = this.files.ready(fileId);
@@ -89,31 +89,70 @@ export class JobService {
       );
   }
   create(modelId: string, options: SliceOptions, name?: string): SliceJob {
-    return this.enqueue(modelId, options, name);
+    return this.enqueue({ modelId, options, name });
+  }
+  private modelFormat(modelId: string) {
+    const { format } = this.files.ready(modelId);
+    if (format !== 'stl' && format !== 'step')
+      throw new AppError('wrong_kind', 'Slicing requires an STL/STEP model UUID', 409);
+    return format;
+  }
+  private resliceInput(fileId: string, printerProfile: PrinterProfile) {
+    const file = this.files.ready(fileId);
+    if (!file.sourceModelId || !file.sliceOptions)
+      throw new AppError('plate_source_missing', 'This preview has no reusable source model', 409);
+    return {
+      modelId: file.sourceModelId,
+      options: { ...file.sliceOptions, printerProfile },
+      name: file.displayName,
+    };
+  }
+  reslice(previews: PlatePreview[], selected: PlatePreview, printerProfile: PrinterProfile) {
+    const input = this.resliceInput(selected.fileId, printerProfile);
+    if (previews.length === 1) return this.enqueue(input);
+
+    // Snapshot membership at submission. A combined archive alone cannot identify
+    // the source model and settings for each of its plates.
+    const reservedResultId = randomUUID();
+    const reslice = previews.map(({ id, fileId, plate, sourcePlate }, index) => {
+      const file = this.files.ready(fileId);
+      if (
+        id !== fileId ||
+        plate !== index + 1 ||
+        sourcePlate !== plate ||
+        (file.plate ?? 1) !== plate ||
+        !file.sourceModelId ||
+        !file.sliceOptions
+      )
+        throw new AppError(
+          'plate_source_missing',
+          'Each plate needs its own source model and settings',
+          409,
+        );
+      this.modelFormat(file.sourceModelId);
+      return {
+        sourceFileId: fileId,
+        resultId: id === selected.id ? reservedResultId : randomUUID(),
+      };
+    });
+    return this.enqueue({ ...input, reslice }, reservedResultId);
   }
   private enqueue(
-    modelId: string,
-    options: SliceOptions,
-    name?: string,
-    parentId?: string,
+    input: Pick<StoredJob, 'modelId' | 'options' | 'name' | 'parentId' | 'reslice'>,
+    reservedResultId = randomUUID(),
   ): SliceJob {
     this.assertCapacity();
-    const f = this.files.ready(modelId);
-    if (f.format !== 'stl' && f.format !== 'step')
-      throw new AppError('wrong_kind', 'Slicing requires an STL/STEP model UUID', 409);
+    this.modelFormat(input.modelId);
     const job = {
       id: randomUUID(),
-      modelId,
-      ...(parentId ? { parentId } : {}),
-      ...(name ? { name } : {}),
-      options,
+      ...input,
       state: 'queued' as const,
       createdAt: new Date().toISOString(),
       startedAt: null,
       finishedAt: null,
       resultFileId: null,
       error: null,
-      reservedResultId: randomUUID(),
+      reservedResultId,
     };
     this.files.repository.insert('job', job);
     queueMicrotask(() => this.pump());
@@ -147,6 +186,92 @@ export class JobService {
       logError('job_persistence', 'queue', error);
     }
   }
+  private async slicePlate(
+    workDir: string,
+    { modelId, options }: Pick<SliceJob, 'modelId' | 'options'>,
+    parent?: ParentPlateInput,
+  ) {
+    const format = this.modelFormat(modelId);
+    const path = join(workDir, `model.${format}`);
+    await this.files.materialize(modelId, path);
+    let input: ModelFile = { id: modelId, path, format, workDir };
+    if (input.format === 'step')
+      input = await this.converter.convert(input, options.mesh, options.printerProfile);
+    const result = parent
+      ? await this.slicer.slice(input, options, parent)
+      : await this.slicer.slice(input, options);
+    if (parent && (result.format !== 'gcode.3mf' || result.plate !== parent.plate))
+      throw new AppError('slicer_output_invalid', 'Slicer did not append the requested plate', 422);
+    return result;
+  }
+  private async rebuildSet(
+    job: StoredJob,
+    plates: NonNullable<StoredJob['reslice']>,
+    workDir: string,
+  ) {
+    const artifacts: FileMetadata[] = [];
+    const plateDir = join(workDir, 'plate');
+    const previous = join(workDir, 'previous.gcode.3mf');
+    for (const [index, { sourceFileId, resultId }] of plates.entries()) {
+      const input = this.resliceInput(sourceFileId, job.options.printerProfile);
+      await mkdir(plateDir);
+      let parent: ParentPlateInput | undefined;
+      if (index > 0) {
+        parent = { path: join(plateDir, 'parent.gcode.3mf'), plate: index + 1 };
+        await rename(previous, parent.path);
+      }
+      const result = await this.slicePlate(plateDir, input, parent);
+      if (!parent && (result.format !== 'gcode.3mf' || (result.plate ?? 1) !== 1))
+        throw new AppError('slicer_output_invalid', 'Invalid plate in rebuilt container', 422);
+      artifacts.push(
+        await this.files.saveResult(
+          resultId,
+          input.modelId,
+          input.options,
+          result,
+          input.name,
+          artifacts[0]?.id,
+          'deferred',
+        ),
+      );
+      // Keep only the latest container between plates, including on bounded tmpfs.
+      if (index + 1 < plates.length) {
+        await rename(result.path, previous);
+        await rm(plateDir, { recursive: true });
+      }
+    }
+    const repository = this.files.repository;
+    const root = artifacts[0]!;
+    const plateId = randomUUID();
+    repository.transaction(() => {
+      repository.insert('plateSet', {
+        id: plateId,
+        rootFileId: root.id,
+        fileId: artifacts.at(-1)!.id,
+        createdAt: root.createdAt,
+      });
+      for (const artifact of artifacts) {
+        const plate = artifact.plate ?? 1;
+        repository.save('file', { ...artifact, state: 'ready' });
+        repository.insert('platePreview', {
+          id: artifact.id,
+          plateId,
+          fileId: artifact.id,
+          plate,
+          sourcePlate: plate,
+        });
+        if (artifact.id === job.reservedResultId) job.plate = plate;
+      }
+      job.plateId = plateId;
+      job.resultFileId = job.reservedResultId;
+      job.state = 'succeeded';
+      job.finishedAt = new Date().toISOString();
+      repository.save('job', job);
+    });
+  }
+  private resultIds(job: StoredJob) {
+    return job.reslice?.map((plate) => plate.resultId) ?? [job.reservedResultId];
+  }
   private async run(id: string) {
     const job = this.files.repository.get('job', id)!;
     let workDir: string | undefined;
@@ -157,12 +282,10 @@ export class JobService {
         await mkdir(root, { recursive: true });
         workDir = await mkdtemp(join(root, 'slice-'));
       }
-      const f = this.files.ready(job.modelId);
-      const path = join(workDir, `model.${f.format}`);
-      await this.files.materialize(f.id, path);
-      let input: ModelFile = { id: f.id, path, format: f.format as 'stl' | 'step', workDir };
-      if (input.format === 'step')
-        input = await this.converter.convert(input, job.options.mesh, job.options.printerProfile);
+      if (job.reslice) {
+        await this.rebuildSet(job, job.reslice, workDir);
+        return;
+      }
       let parent: ParentPlateInput | undefined;
       let parentFileId: string | undefined;
       if (job.parentId) {
@@ -176,25 +299,14 @@ export class JobService {
           plate: Math.max(...this.files.repository.previews(group.id).map((p) => p.plate)) + 1,
         };
       }
-      const result = parent
-        ? await this.slicer.slice(input, job.options, parent)
-        : await this.slicer.slice(input, job.options);
-      if (parent && (result.format !== 'gcode.3mf' || result.plate !== parent.plate))
-        throw new AppError(
-          'slicer_output_invalid',
-          'Slicer did not append the requested plate',
-          422,
-        );
+      const result = await this.slicePlate(workDir, job, parent);
       const artifact = await this.files.saveResult(
         job.reservedResultId,
-        result.path,
-        f.id,
+        job.modelId,
         job.options,
         result,
-        result.format,
         job.name,
         job.parentId,
-        result.plate,
       );
       job.resultFileId = artifact.id;
       job.state = 'succeeded';
@@ -233,17 +345,22 @@ export class JobService {
           logError('job_log', id, e);
         }
       }
-      await this.files.abandon(job.reservedResultId).catch((e) => logError('job_cleanup', id, e));
+      for (const resultId of this.resultIds(job))
+        await this.files.abandon(resultId).catch((e) => logError('job_cleanup', id, e));
     } finally {
-      job.finishedAt = new Date().toISOString();
       try {
-        this.files.repository.save('job', job);
+        // A successful append or rebuild already committed the job with the plate set.
+        if (!job.plateId) {
+          job.finishedAt = new Date().toISOString();
+          this.files.repository.save('job', job);
+        }
       } finally {
         if (workDir) {
+          const logDir = job.reslice ? join(workDir, 'plate') : workDir;
           const logs = [];
           for (const name of ['conversion.log', 'orca.log', 'append.log']) {
             try {
-              logs.push(name + '\n' + (await readFile(join(workDir, name), 'utf8')));
+              logs.push(name + '\n' + (await readFile(join(logDir, name), 'utf8')));
             } catch {
               /* Tool was not invoked or failed before logging. */
             }
@@ -273,7 +390,7 @@ export class JobService {
     if (this.workspace) await this.workspace.recover();
     else await rm(resolve(this.dataDir, 'tmp'), { recursive: true, force: true });
     for (const job of this.files.repository.all('job').filter((j) => j.state === 'running')) {
-      await this.files.abandon(job.reservedResultId);
+      for (const resultId of this.resultIds(job)) await this.files.abandon(resultId);
       job.state = 'failed';
       job.resultFileId = null;
       delete job.plateId;

@@ -24,7 +24,6 @@ import {
   Uuid,
   HistoryResponseSchema,
   SliceNameSchema,
-  SliceOptionsSchema,
 } from './domain/schemas.js';
 import type { PreviewService } from './services/preview.js';
 
@@ -297,9 +296,7 @@ export function registerPreviewRoutes(
         c.json({ error: { code: 'too_large', message: 'Request size limit exceeded' } }, 413),
     }),
   );
-  const browserSlice = z
-    .object({ printerProfile: SliceOptionsSchema.shape.printerProfile.removeDefault() })
-    .strict();
+  const browserSlice = z.object({ printerProfile: PrinterProfileSchema }).strict();
   const browserJob = z.object({
     id: Uuid,
     state: z.enum(['queued', 'running', 'succeeded', 'failed']),
@@ -314,7 +311,7 @@ export function registerPreviewRoutes(
       security: [],
       summary: 'Reslice a ready preview for another printer',
       description:
-        'Trusted LAN. Same-Origin POST, no CORS, application/json up to 1 KiB. Reuses the stored source model and slice options, changing only the allowlisted printer profile. Creates a new independent slice, leaving existing plates intact. Bounded single-worker queue. Never uploads to or starts a printer.',
+        'Trusted LAN. Same-Origin POST, no CORS, application/json up to 1 KiB. Rebuilds the entire plate set in order as one queued job, changing only the allowlisted printer profile. Each plate requires its own stored source and slice options (409 otherwise). Publishes a new set only on complete success, leaving the original intact. Never uploads to or starts a printer.',
       request: {
         params,
         query: PreviewSelectionQuery,
@@ -333,18 +330,17 @@ export function registerPreviewRoutes(
         },
         403: error('Missing or mismatched Origin'),
         ...errors,
+        409: error(
+          'Plate source or settings unavailable (plate_source_missing), file not ready or queue full',
+        ),
       },
     }),
     async (c) => {
-      const { selected } = await preview.selection(
+      const { selected, previews } = await preview.selection(
         c.req.valid('param').uuid,
         c.req.valid('query').previewId,
       );
-      const file = preview.file(selected.fileId);
-      if (!file.sourceModelId || !file.sliceOptions)
-        throw new AppError('wrong_kind', 'This preview has no reusable source model', 409);
-      const options = SliceOptionsSchema.parse({ ...file.sliceOptions, ...c.req.valid('json') });
-      const job = services.jobs.create(file.sourceModelId, options, file.displayName);
+      const job = services.jobs.reslice(previews, selected, c.req.valid('json').printerProfile);
       return c.json(
         { id: job.id, state: job.state, resultFileId: job.resultFileId, error: job.error },
         202,
@@ -359,7 +355,7 @@ export function registerPreviewRoutes(
       security: [],
       summary: 'Read the reslice status for a ready preview',
       description:
-        'Returns only job UUID, state, result UUID and bounded error for a job using this preview source. No source model or slice settings. Read-only; never prints.',
+        'Returns only job UUID, state, result UUID and bounded error for a job using this preview source. On success, resultFileId opens the corresponding selected plate in the new set via /preview/{resultFileId}. No source model or slice settings. Read-only; never prints.',
       request: { params: params.extend({ jobId: Uuid }), query: PreviewSelectionQuery },
       responses: {
         200: {

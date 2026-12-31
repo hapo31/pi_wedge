@@ -5,7 +5,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setImmediate } from 'node:timers/promises';
 import { basename } from 'node:path';
-import type { ObjectStorage } from '../domain/contracts.js';
+import type { ObjectStorage, SliceResult } from '../domain/contracts.js';
 import type { FileMetadata, SliceOptions } from '../domain/schemas.js';
 import { Uuid, FileSchema } from '../domain/schemas.js';
 import { AppError, safeError, logError } from '../domain/errors.js';
@@ -173,15 +173,14 @@ export class FileService {
   }
   async saveResult(
     id: string,
-    path: string,
     sourceModelId: string,
     options: SliceOptions,
-    stats: Pick<FileMetadata, 'estimatedSeconds' | 'filamentGrams' | 'filamentMillimeters'>,
-    format: 'gcode' | 'gcode.3mf',
+    result: SliceResult,
     displayName?: string,
     parentId?: string,
-    plate?: number,
+    publication: 'immediate' | 'deferred' = 'immediate',
   ) {
+    const { path, format, plate } = result;
     const size = (await stat(path)).size;
     if (!size || size > this.maxArtifact)
       throw new AppError('too_large', 'Slice artifact size limit exceeded', 413);
@@ -196,16 +195,18 @@ export class FileService {
         size,
         sourceModelId,
         sliceOptions: options,
-        estimatedSeconds: stats.estimatedSeconds,
-        filamentGrams: stats.filamentGrams,
-        filamentMillimeters: stats.filamentMillimeters,
+        estimatedSeconds: result.estimatedSeconds,
+        filamentGrams: result.filamentGrams,
+        filamentMillimeters: result.filamentMillimeters,
       },
       createReadStream(path),
+      publication,
     );
   }
   private async persist(
     fields: Omit<FileMetadata, 'createdAt' | 'state' | 'error'>,
     body: Readable,
+    publication: 'immediate' | 'deferred' = 'immediate',
   ) {
     const record: FileMetadata = {
       ...fields,
@@ -216,8 +217,10 @@ export class FileService {
     this.repository.insert('file', record);
     try {
       await this.storage.put(record.id, body, record.size);
-      record.state = 'ready';
-      this.repository.save('file', record);
+      if (publication === 'immediate') {
+        record.state = 'ready';
+        this.repository.save('file', record);
+      }
       return record;
     } catch (error) {
       body.destroy();
